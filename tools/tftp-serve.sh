@@ -23,6 +23,30 @@ IMAGES=$(cd "$(dirname "$0")/../images" && pwd)
 
 [ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
 
+SERVER=$SCRIPT_DIR/tftp-server/tftp-server
+IMAGE=${TFTP_IMAGE:-uImage}
+MODE=${TFTP_MODE:-linux}
+case "$MODE" in
+    linux) LOAD_ADDR=0x83000000 ;;
+    chainload)
+        LOAD_ADDR=${TFTP_LOAD_ADDR:-}
+        case "$LOAD_ADDR" in
+            0x*) hex=${LOAD_ADDR#0x} ;;
+            *) hex= ;;
+        esac
+        case "$hex" in
+            ''|*[!0-9A-Fa-f]*) echo "Set TFTP_LOAD_ADDR to a verified hexadecimal RAM address" >&2; exit 1 ;;
+        esac
+        [ "${#hex}" -le 8 ] || { echo "TFTP_LOAD_ADDR exceeds 32 bits" >&2; exit 1; }
+        [ -n "${TFTP_IMAGE:-}" ] || { echo "Chainload mode requires an explicit TFTP_IMAGE" >&2; exit 1; }
+        ;;
+    *) echo "TFTP_MODE must be linux or chainload" >&2; exit 1 ;;
+esac
+case "$IMAGE" in ''|.*|*[!A-Za-z0-9_.-]*) echo "Invalid TFTP_IMAGE" >&2; exit 1 ;; esac
+[ -f "$IMAGES/$IMAGE" ] && [ ! -L "$IMAGES/$IMAGE" ] ||
+    { echo "TFTP_IMAGE must name a regular file under images/" >&2; exit 1; }
+[ -x "$SERVER" ] || { echo "Build the server with make -C tools/tftp-server" >&2; exit 1; }
+
 # Cloudflare WARP installs policy-routing and nftables state that can swallow
 # U-Boot's TFTP packets before they reach the server.  Stop both its system
 # daemon and the invoking desktop user's relaunch units before configuring the
@@ -49,7 +73,7 @@ stop_warp() {
 stop_warp
 
 # --- pick the interface ---------------------------------------------------
-IF="$1"
+IF="${1:-}"
 if [ -z "$IF" ]; then
 	# prefer a USB ethernet adapter that has carrier
 	for c in /sys/class/net/*; do
@@ -100,7 +124,12 @@ TCPDUMP_PID=""
 #   all flat           -> netfilter dropped it (no counter for that)
 counters() { nstat -az 2>/dev/null | awk '/^(UdpNoPorts|UdpInCsumErrors|IpInAddrErrors|IpInHdrErrors)/ {print $1"="$2}'; }
 C_BEFORE=$(counters)
+SERVE_ROOT=
 cleanup() {
+	if [ -n "$SERVE_ROOT" ]; then
+		rm -f -- "$SERVE_ROOT/uImage-initramfs"
+		rmdir -- "$SERVE_ROOT"
+	fi
 	[ -n "$TCPDUMP_PID" ] && kill "$TCPDUMP_PID" 2>/dev/null
 	command -v nmcli >/dev/null 2>&1 && nmcli device set "$IF" managed yes 2>/dev/null
 	[ -s "$PCAP" ] && echo "capture: $PCAP ($(stat -c%s "$PCAP") bytes)"
@@ -113,7 +142,7 @@ cleanup() {
 		a=$(echo "$after" | sed -n "s/^$k=//p")
 		[ -n "$a" ] && [ "$a" != "$b" ] && echo "  $k +$((a - b))"
 	done
-	echo "  (nothing listed = no counter moved => netfilter dropped the packets)"
+	echo "  (these counters do not report TFTP protocol errors)"
 	return 0
 }
 trap cleanup EXIT INT TERM
@@ -174,10 +203,14 @@ else
 	printf '\nWARNING: still no carrier after 10s.\n'
 	echo "  The cable is not in a live port, or the board has not run swcore_init"
 	echo "  yet -- U-Boot only powers the switch PHYs when the network is first"
-	echo "  used, so plug in and then run 'run fl' rather than the other way round."
+	echo "  used, so plug in and then issue the TFTP command."
 fi
 ip -4 -br addr show "$IF"
-ls -l "$IMAGES/uImage-initramfs" 2>/dev/null || echo "WARNING: no uImage-initramfs in $IMAGES"
+# Keep the saved U-Boot filename usable without following the repo symlink.
+# Publish only this image for the lifetime of the server.
+SERVE_ROOT=$(mktemp -d)
+cp --reflink=auto -- "$IMAGES/$IMAGE" "$SERVE_ROOT/uImage-initramfs"
+echo "serving image: $IMAGE as uImage-initramfs"
 
 if [ -n "$BOARD_MAC" ]; then
 	MAC_ENV="setenv ethaddr $BOARD_MAC"
@@ -187,19 +220,25 @@ fi
 
 cat <<EOF
 
---- paste into U-Boot (once; saveenv makes it stick) ---------------------
+--- paste into U-Boot (RAM only) ---------------------
 setenv ipaddr $BOARD
 setenv serverip $HOST
 $MAC_ENV
-setenv fl 'tftpboot 0x83000000 uImage-initramfs; bootm 0x83000000'
-saveenv
-
---- every flash after that is just ---------------------------------------
-run fl
---------------------------------------------------------------------------
-
-serving (Ctrl-C to stop)...
+setenv tftpblocksize 1468
+setenv tftpwindowsize 16
 EOF
+
+if [ "$MODE" = chainload ]; then
+    printf '\ntftpboot %s uImage-initramfs\n' "$LOAD_ADDR"
+    echo 'Transfer only. Check the reported size and image CRC before any handoff.'
+else
+    cat <<EOF
+setenv fl 'tftpboot $LOAD_ADDR uImage-initramfs && bootm $LOAD_ADDR'
+
+run fl
+EOF
+fi
+printf '\nserving (Ctrl-C to stop)...\n'
 
 # Capture everything on the wire alongside the server, so a failed flash leaves
 # evidence instead of just an absence of log lines. -p (no promisc) keeps this
@@ -213,19 +252,6 @@ if command -v tcpdump >/dev/null 2>&1; then
 	echo "capturing : $PCAP (pid $TCPDUMP_PID)"
 fi
 
-# Serve with our own tftpd rather than dnsmasq.
-#
-# dnsmasq silently dropped every read request from this board. tcpdump showed
-# the RRQ arriving intact and no ICMP port-unreachable going back, so port 69
-# was bound and something consumed the packet -- yet dnsmasq neither replied nor
-# logged anything. --user=root made no difference and dnsmasq had not been
-# upgraded in a month, so the cause was never found. Eight retries, zero
-# replies, no diagnostic.
-#
-# tools/tftpd.py logs every packet and reports why a transfer failed, which is
-# the property that was missing. It also honours the blksize the board asks for
-# (1468), where the old invocation forced 512 with --tftp-no-blocksize -- about
-# 3x fewer round trips on a 14MB image.
-#
-# Not exec'd: the trap has to run to stop tcpdump and give the NIC back to NM.
-python3 "$(dirname "$0")/tftpd.py" "$IMAGES" "$HOST" 69
+# Return to the shell afterward so the cleanup trap can restore the interface.
+"$SERVER" --root "$SERVE_ROOT" --bind "$HOST" --port 69 \
+    --allow-client "$BOARD/32" --max-blksize 1468 --max-window 16

@@ -3518,7 +3518,9 @@ if (params->use_short_slot_time >= 0) {
 	}
 
 	/*HW Spec 2020 12*/
-	//priv->pmib->dot11OperationEntry.block_relay = params->ap_isolate;
+	/* -1 leaves the current BSS setting unchanged. */
+	if (params->ap_isolate >= 0)
+		priv->pmib->dot11OperationEntry.block_relay = !!params->ap_isolate;
 	//NDEBUG("AP isolate (block relay) is set to %d\n", priv->pmib->dot11OperationEntry.block_relay);
 
 	NLEXIT;
@@ -4460,7 +4462,14 @@ static int realtek_cfg80211_set_tx_power(struct wiphy *wiphy,
 	struct rtl8192cd_priv *priv = realtek_get_priv(wiphy, NULL);
 	int dbm = MBM_TO_DBM(mbm);
 	int max_pwr=0, rfuoput=0, new_rfuoput=0, i;
+	int new_pwr_rate = rtk->pwr_rate;
 
+	if (!priv) return -ENODEV;
+	if (type != NL80211_TX_POWER_AUTOMATIC &&
+	    type != NL80211_TX_POWER_LIMITED && type != NL80211_TX_POWER_FIXED)
+		return -EOPNOTSUPP;
+	if (type != NL80211_TX_POWER_AUTOMATIC && (mbm < 0 || mbm > 10000 || mbm % 100))
+		return -EINVAL;
 	NLENTER;
 	
 	max_pwr = get_max_power(priv);
@@ -4472,35 +4481,36 @@ static int realtek_cfg80211_set_tx_power(struct wiphy *wiphy,
 			max_pwr=MAX_2G_POWER_dBm;
 	}
 
+	if (type == NL80211_TX_POWER_FIXED && dbm > max_pwr) return -ERANGE;
 	//panic_printk("### max_pwr=%d dbm=%d(mbm=%d) \n", max_pwr, dbm, mbm);
 
-	rtk->pwr_set_dbm = dbm;
 
-	if(dbm >= max_pwr)
+
+	if(type == NL80211_TX_POWER_AUTOMATIC || dbm >= max_pwr)
 	{
 		rfuoput = 0;
-		rtk->pwr_rate = 100;
+		new_pwr_rate = 100;
 	}
 #if defined(DEC_PWR_BY_PERCENTAGE)
 	else if(dbm >= ((max_pwr*70)/100))	
 	{
 		rfuoput = 1;
-		rtk->pwr_rate = 70;
+		new_pwr_rate = 70;
 	}
 	else if(dbm >= ((max_pwr*50)/100))	
 	{
 		rfuoput = 2;
-		rtk->pwr_rate = 50;
+		new_pwr_rate = 50;
 	}
 	else if(dbm >= ((max_pwr*35)/100))	
 	{
 		rfuoput = 3;
-		rtk->pwr_rate = 35;
+		new_pwr_rate = 35;
 	}
 	else
 	{
 		rfuoput = 4;
-		rtk->pwr_rate = 15;
+		new_pwr_rate = 15;
 	}
 	//panic_printk("### rfuoput idx=%d rtk->pwr_rate=%d(percent) \n", rfuoput, rtk->pwr_rate);
 
@@ -4522,10 +4532,71 @@ static int realtek_cfg80211_set_tx_power(struct wiphy *wiphy,
 	//panic_printk("### from cur_pwr=%d to rfuoput=%d \n",rtk->pwr_cur, rfuoput);
 	
 	rfuoput = rfuoput - rtk->pwr_cur;	
-	rtk->pwr_cur = new_rfuoput;
+
 
 	//panic_printk("### adjust power=%d\n", rfuoput);
 	
+	/* Validate every entry before changing any table; clipping loses calibration. */
+	if (priv->pmib->dot11RFEntry.phyBandSelect & PHY_BAND_2G)
+		for (i=0;i<sizeof(priv->pmib->dot11RFEntry.pwrlevelCCK_A);i++) {
+			int value=priv->pmib->dot11RFEntry.pwrlevelCCK_A[i];
+			if (value && (value+rfuoput<1 || value+rfuoput>255)) return -ERANGE;
+		}
+	if (priv->pmib->dot11RFEntry.phyBandSelect & PHY_BAND_2G)
+		for (i=0;i<sizeof(priv->pmib->dot11RFEntry.pwrlevelCCK_B);i++) {
+			int value=priv->pmib->dot11RFEntry.pwrlevelCCK_B[i];
+			if (value && (value+rfuoput<1 || value+rfuoput>255)) return -ERANGE;
+		}
+	if (priv->pmib->dot11RFEntry.phyBandSelect & PHY_BAND_2G)
+		for (i=0;i<sizeof(priv->pmib->dot11RFEntry.pwrlevelCCK_C);i++) {
+			int value=priv->pmib->dot11RFEntry.pwrlevelCCK_C[i];
+			if (value && (value+rfuoput<1 || value+rfuoput>255)) return -ERANGE;
+		}
+	if (priv->pmib->dot11RFEntry.phyBandSelect & PHY_BAND_2G)
+		for (i=0;i<sizeof(priv->pmib->dot11RFEntry.pwrlevelCCK_D);i++) {
+			int value=priv->pmib->dot11RFEntry.pwrlevelCCK_D[i];
+			if (value && (value+rfuoput<1 || value+rfuoput>255)) return -ERANGE;
+		}
+	if (priv->pmib->dot11RFEntry.phyBandSelect & PHY_BAND_2G)
+		for (i=0;i<sizeof(priv->pmib->dot11RFEntry.pwrlevelHT40_1S_A);i++) {
+			int value=priv->pmib->dot11RFEntry.pwrlevelHT40_1S_A[i];
+			if (value && (value+rfuoput<1 || value+rfuoput>255)) return -ERANGE;
+		}
+	if (priv->pmib->dot11RFEntry.phyBandSelect & PHY_BAND_2G)
+		for (i=0;i<sizeof(priv->pmib->dot11RFEntry.pwrlevelHT40_1S_B);i++) {
+			int value=priv->pmib->dot11RFEntry.pwrlevelHT40_1S_B[i];
+			if (value && (value+rfuoput<1 || value+rfuoput>255)) return -ERANGE;
+		}
+	if (priv->pmib->dot11RFEntry.phyBandSelect & PHY_BAND_2G)
+		for (i=0;i<sizeof(priv->pmib->dot11RFEntry.pwrlevelHT40_1S_C);i++) {
+			int value=priv->pmib->dot11RFEntry.pwrlevelHT40_1S_C[i];
+			if (value && (value+rfuoput<1 || value+rfuoput>255)) return -ERANGE;
+		}
+	if (priv->pmib->dot11RFEntry.phyBandSelect & PHY_BAND_2G)
+		for (i=0;i<sizeof(priv->pmib->dot11RFEntry.pwrlevelHT40_1S_D);i++) {
+			int value=priv->pmib->dot11RFEntry.pwrlevelHT40_1S_D[i];
+			if (value && (value+rfuoput<1 || value+rfuoput>255)) return -ERANGE;
+		}
+	if (!(priv->pmib->dot11RFEntry.phyBandSelect & PHY_BAND_2G))
+		for (i=0;i<sizeof(priv->pmib->dot11RFEntry.pwrlevel5GHT40_1S_A);i++) {
+			int value=priv->pmib->dot11RFEntry.pwrlevel5GHT40_1S_A[i];
+			if (value && (value+rfuoput<1 || value+rfuoput>255)) return -ERANGE;
+		}
+	if (!(priv->pmib->dot11RFEntry.phyBandSelect & PHY_BAND_2G))
+		for (i=0;i<sizeof(priv->pmib->dot11RFEntry.pwrlevel5GHT40_1S_B);i++) {
+			int value=priv->pmib->dot11RFEntry.pwrlevel5GHT40_1S_B[i];
+			if (value && (value+rfuoput<1 || value+rfuoput>255)) return -ERANGE;
+		}
+	if (!(priv->pmib->dot11RFEntry.phyBandSelect & PHY_BAND_2G))
+		for (i=0;i<sizeof(priv->pmib->dot11RFEntry.pwrlevel5GHT40_1S_C);i++) {
+			int value=priv->pmib->dot11RFEntry.pwrlevel5GHT40_1S_C[i];
+			if (value && (value+rfuoput<1 || value+rfuoput>255)) return -ERANGE;
+		}
+	if (!(priv->pmib->dot11RFEntry.phyBandSelect & PHY_BAND_2G))
+		for (i=0;i<sizeof(priv->pmib->dot11RFEntry.pwrlevel5GHT40_1S_D);i++) {
+			int value=priv->pmib->dot11RFEntry.pwrlevel5GHT40_1S_D[i];
+			if (value && (value+rfuoput<1 || value+rfuoput>255)) return -ERANGE;
+		}
 	if(priv->pmib->dot11RFEntry.phyBandSelect & PHY_BAND_2G) {
 		for (i=0; i<MAX_2G_CHANNEL_NUM_MIB; i++) {
 			if(priv->pmib->dot11RFEntry.pwrlevelCCK_A[i] != 0){ 
@@ -4607,6 +4678,9 @@ static int realtek_cfg80211_set_tx_power(struct wiphy *wiphy,
 		}
 	}
 
+	rtk->pwr_cur = new_rfuoput;
+	rtk->pwr_rate = new_pwr_rate;
+	rtk->pwr_set_dbm = type == NL80211_TX_POWER_AUTOMATIC ? 0 : min(dbm, max_pwr);
 	//Apply config immediately for AP mode
 	if(OPMODE & WIFI_AP_STATE)
 	{
@@ -4649,7 +4723,7 @@ static int realtek_cfg80211_get_tx_power(struct wiphy *wiphy,
 	if(rtk->pwr_set_dbm)
 		*dbm = rtk->pwr_set_dbm;
 	else
-	*dbm = 13;
+	return -EOPNOTSUPP;
 
 	//NLEXIT;
 	return 0;
@@ -8114,17 +8188,29 @@ int realtek_cfg80211_get_channel(struct wiphy *wiphy,
  * crash, not a warning (that is exactly how the g6 driver panicked at boot).
  */
 static int rtk_shim_add_key(struct wiphy *w, struct wireless_dev *wdev, int link_id,
-	u8 key_index, bool pairwise, const u8 *mac_addr, struct key_params *params)
-{ return realtek_cfg80211_add_key(w, wdev->netdev, key_index, pairwise, mac_addr, params); }
+	u8 key_index, enum nl80211_key_type key_type, const u8 *mac_addr, struct key_params *params)
+{
+    /* Linux 7.4 distinguishes control-integrity keys from data keys. */
+    if (key_type != NL80211_KEYTYPE_GROUP && key_type != NL80211_KEYTYPE_PAIRWISE)
+        return -EOPNOTSUPP;
+ return realtek_cfg80211_add_key(w, wdev->netdev, key_index, key_type == NL80211_KEYTYPE_PAIRWISE, mac_addr, params); }
 
 static int rtk_shim_get_key(struct wiphy *w, struct wireless_dev *wdev, int link_id,
-	u8 key_index, bool pairwise, const u8 *mac_addr, void *cookie,
+	u8 key_index, enum nl80211_key_type key_type, const u8 *mac_addr, void *cookie,
 	void (*cb)(void *, struct key_params *))
-{ return realtek_cfg80211_get_key(w, wdev->netdev, key_index, pairwise, mac_addr, cookie, cb); }
+{
+    /* Linux 7.4 distinguishes control-integrity keys from data keys. */
+    if (key_type != NL80211_KEYTYPE_GROUP && key_type != NL80211_KEYTYPE_PAIRWISE)
+        return -EOPNOTSUPP;
+ return realtek_cfg80211_get_key(w, wdev->netdev, key_index, key_type == NL80211_KEYTYPE_PAIRWISE, mac_addr, cookie, cb); }
 
 static int rtk_shim_del_key(struct wiphy *w, struct wireless_dev *wdev, int link_id,
-	u8 key_index, bool pairwise, const u8 *mac_addr)
-{ return realtek_cfg80211_del_key(w, wdev->netdev, key_index, pairwise, mac_addr); }
+	u8 key_index, enum nl80211_key_type key_type, const u8 *mac_addr)
+{
+    /* Linux 7.4 distinguishes control-integrity keys from data keys. */
+    if (key_type != NL80211_KEYTYPE_GROUP && key_type != NL80211_KEYTYPE_PAIRWISE)
+        return -EOPNOTSUPP;
+ return realtek_cfg80211_del_key(w, wdev->netdev, key_index, key_type == NL80211_KEYTYPE_PAIRWISE, mac_addr); }
 
 static int rtk_shim_set_default_key(struct wiphy *w, struct net_device *nd,
 	int link_id, u8 key_index, bool unicast, bool multicast)

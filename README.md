@@ -3,7 +3,7 @@
 Mainline/bleeding-edge Linux board support for Realtek **RTL9607C / RTL9607Cv2**
 (big-endian MIPS32r2 interAptiv, MIPS CPS + MT SMP / 4 VPEs, GIC).
 
-The current default kernel is **Linux 7.3 final**. This repository is the forward-port
+The current test-build default is **Linux 7.4-rc3**. The verified Linux 7.3 image remains the hardware reference. This repository is the forward-port
 line for Phoebus-OS; hardware debugging is done first on the
 [6.18 LTS BSP](https://github.com/martiancomputer/PhoebusBSP-6), then carried
 forward here.
@@ -131,7 +131,7 @@ git submodule update --init
 Current default:
 
 ```
-KVER=7.3
+KVER=7.4-rc3
 ```
 
 Release candidates are cloned from Linus's kernel.org Git tree; stable releases
@@ -406,3 +406,27 @@ For changes to this port:
 
 For detailed board findings and historical failure analysis, see
 `PROJECT.md` and the LTS BSP's `PROJECT.md`.
+
+
+### Mainline test-build migration
+
+The default test source is Linux 7.4-rc3. Its boot and forwarding behavior must
+be verified on the board. The preserved Linux 7.3 image remains the recovery
+and RPK test reference.
+
+A local mirror can be selected using `KERNEL_MIRROR_URL` or the ignored SDK
+`secrets/kernel-mirror.url` file. The build fetches the exact `v$KVER` tag and
+checks the source's kernel version. `IMAGE_NAME` selects a versioned output
+without changing the normal `uImage-initramfs` alias. For example:
+
+```
+IMAGE_NAME=uImage-linux-7.4-rc3-test JOBS=8 ./build.sh
+```
+
+A stripped ELF companion is exported for MIPS kexec loaders when kexec is enabled.
+The test configuration enables the legacy kexec interface for later RAM-only
+upgrade experiments. Crash-dump mode is explicitly disabled to preserve the
+board's normal kernel load address. SMP shutdown, network-device quiescence and the actual
+board handoff still require validation. A kernel with kexec disabled cannot
+perform the first software handoff merely by uploading a replacement image.
+NAND layout and write support are outside this migration.

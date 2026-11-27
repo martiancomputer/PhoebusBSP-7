@@ -136,17 +136,20 @@ done
 #     undefined reference to `crypto_bignum_deinit'
 # The shipped hostapd.conf uses `wpa_key_mgmt=WPA-PSK SAE` and `sae_pwe=2`, so
 # SAE is not optional here -- build openssl and use CONFIG_TLS=openssl.
-if [ ! -f "$STAGING/.openssl-$OPENSSL_VER" ]; then
+if [ ! -f "$STAGING/.openssl-$OPENSSL_VER-runtime-paths" ]; then
 	say "openssl-$OPENSSL_VER LTS (static libcrypto/libssl for SAE)"
 	fetch_source "openssl-$OPENSSL_VER" "$OPENSSL_URL" "$OPENSSL_SHA256" \
 		"openssl-$OPENSSL_VER.tar.gz" "$WORK/openssl"
 	( cd "$WORK/openssl"
-	  ./Configure linux-mips32 --prefix="$STAGING" \
-	      --cross-compile-prefix="$CROSS_COMPILE" \
+	  export PATH="$(dirname "$(command -v "${CROSS_COMPILE}gcc")"):$PATH"
+	  OPENSSL_CROSS=$(basename "$CROSS_COMPILE")
+	  ./Configure linux-mips32 --prefix=/usr --openssldir=/etc/ssl --libdir=lib \
+	      --cross-compile-prefix="$OPENSSL_CROSS" \
 	      no-shared no-async no-dso no-engine no-tests no-ssl3 no-comp >/dev/null
 	  make -j"$(nproc)" build_libs >/dev/null
-	  make install_dev >/dev/null )
-	touch "$STAGING/.openssl-$OPENSSL_VER"
+	  make DESTDIR="$WORK/openssl-install" install_dev >/dev/null
+	  cp -a "$WORK/openssl-install/usr/." "$STAGING/" )
+	touch "$STAGING/.openssl-$OPENSSL_VER-runtime-paths"
 fi
 
 # --- 3. hostapd ------------------------------------------------------------
@@ -368,7 +371,7 @@ tar xf "$TAR" -C "$WORK/dnsmasq" --strip-components=1
 ( cd "$WORK/dnsmasq"
   make -j"$(nproc)" \
        CC="${CROSS_COMPILE}gcc" \
-       COPTS="-DNO_DHCP -DNO_DHCP6 -DNO_TFTP -DNO_DNSSEC -DNO_AUTH -DNO_SCRIPT -DNO_DUMPFILE -DNO_IPSET -DNO_LOOP" \
+       COPTS="-DNO_DHCP -DNO_DHCP6 -DNO_TFTP -DNO_DNSSEC -DNO_AUTH -DNO_SCRIPT -DNO_DUMPFILE -DNO_LOOP" \
        >/dev/null )
 cp "$WORK/dnsmasq/src/dnsmasq" "$OUT/usr/sbin/dnsmasq"
 ${CROSS_COMPILE}strip "$OUT/usr/sbin/dnsmasq" 2>/dev/null || true
@@ -399,6 +402,13 @@ if [ -d "$BSP/sdk/rootfs/usr" ]; then
 fi
 
 # --- 10. guard: every binary the boot bundle execs must now exist -----------
+sh "$BSP/tools/build-ui-packages.sh" "$OUT"
+ARGON2_SRC="${ARGON2_SRC:-$BSP/build/crypto-bench/argon2-src}" \
+BSP_REVISION="$(git -C "$BSP" rev-parse --short HEAD)" \
+	"$BSP/sdk/management/build.sh" "$OUT" "$STAGING" "$BSP/build/management"
+for program in mgmtd webd authd statsd configd mgmtctl mgmt-bench; do
+	[ -x "$OUT/usr/sbin/$program" ] || { echo "Missing management program: $program" >&2; exit 1; }
+done
 make -C "$BSP/sdk/gpio" CC="${CROSS_COMPILE}gcc" STRIP="${CROSS_COMPILE}strip" \
 	DESTDIR="$OUT" install
 # Staging trees may predate the native event daemon. Remove only the retired
@@ -475,5 +485,35 @@ fi
 # udhcpd: can't open '/var/lib/misc/udhcpd.leases': No such file or directory
 mkdir -p "$OUT/var/lib/misc" "$OUT/etc/dropbear"
 : > "$OUT/var/lib/misc/udhcpd.leases"
+
+# RPK is built from reviewed sources with pinned dependency hashes.
+# RAM-boot builds never provision persistent package or firmware state.
+say "RPK RAM-boot package manager"
+"$BSP/sdk/rpk/build.sh"
+install -Dm0755 "$BSP/build/rpk/target/rpk" "$OUT/usr/bin/rpk"
+mkdir -p "$OUT/etc/rpk"
+cp -a "$BSP/sdk/rootfs/etc/rpk/." "$OUT/etc/rpk/"
+"$BSP/sdk/rpk/provision-trial.py" "$BSP/build/rpk-trial-config" \
+    "$BSP/build/rpk-trial-repository" --cc "${CROSS_COMPILE}gcc"
+cp "$BSP/build/rpk-trial-config/root.pub" \
+    "$BSP/build/rpk-trial-config/authorization" \
+    "$BSP/build/rpk-trial-config/authorization.sig" "$OUT/etc/rpk/"
+printf '%s\n' 'mips mips32 big hard-float-fpxx glibc-2.41 glibc-2.41-ld.so.1 1' > "$OUT/etc/rpk/abi"
+python3 - "$BSP/sdk/secrets/rpk/repository.url" "$OUT/etc/rpk/repository.conf" <<'PY_REPOSITORY'
+from pathlib import Path
+import sys
+from urllib.parse import urlsplit
+source,destination=map(Path,sys.argv[1:])
+url=source.read_text().strip() if source.exists() else ''
+if url:
+    parsed=urlsplit(url)
+    if len(url)>2048 or any(ord(c)<=32 for c in url) or parsed.scheme not in ('http','https') or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise SystemExit('Invalid private RPK repository provisioning URL')
+destination.write_text(url+'\n' if url else '')
+PY_REPOSITORY
+mkdir -p "$OUT/usr/share/rpk/trial"
+cp "$BSP/build/rpk-trial-repository/rpk-demo-1.0.pkg.tar.zst" \
+    "$BSP/build/rpk-trial-repository/rpk-demo-1.0.pkg.tar.zst.sig" \
+    "$OUT/usr/share/rpk/trial/"
 
 say "done -> $OUT"

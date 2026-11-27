@@ -566,10 +566,27 @@ char rtk_fc_br_multicast_querier_get(struct net_bridge* br)
 *	return value: 	SUCCESS if found
 				FAIL if not found
 */
+/* Snapshot the tagged bridge destination once while the caller holds RCU.
+ * A VLAN destination must also permit learning/forwarding before offload use.
+ */
+static struct net_bridge_port *rtk_fc_fdb_port(const struct net_bridge_fdb_entry *fdb)
+{
+	struct net_bridge_port *port;
+	struct net_bridge_vlan *vlan;
+
+	if (!fdb)
+		return NULL;
+	br_dst_decode(br_fdb_dst_read(fdb), &port, &vlan);
+	if (vlan && !br_vlan_state_allowed(br_vlan_get_state(vlan), true))
+		return NULL;
+	return port;
+}
+
 int rtk_fc_fdb_time_refresh(struct net_device *br_netdev, unsigned char *mac, unsigned short vid, unsigned short use_pvid)
 {
 	struct net_bridge *br = NULL;
 	struct net_bridge_fdb_entry *fdb = NULL;
+	struct net_bridge_port *dst = NULL;
 	bool fdb_used = FALSE;
 
 	if(br_netdev==NULL || mac==NULL)
@@ -583,6 +600,7 @@ int rtk_fc_fdb_time_refresh(struct net_device *br_netdev, unsigned char *mac, un
 
 	br = netdev_priv(br_netdev);
 
+	rcu_read_lock();
 	spin_lock_bh(&br->hash_lock);
 
 	if(use_pvid)
@@ -590,22 +608,23 @@ int rtk_fc_fdb_time_refresh(struct net_device *br_netdev, unsigned char *mac, un
 	else
 		fdb = rtk_fc_ext_br_fdb_get(br, mac, vid);
 
-	if(fdb && fdb->dst)
+	dst = rtk_fc_fdb_port(fdb);
+	if(dst)
 	{
-		if (!(fdb->dst->state==BR_STATE_LEARNING || fdb->dst->state==BR_STATE_FORWARDING))
+		if (!(dst->state==BR_STATE_LEARNING || dst->state==BR_STATE_FORWARDING))
 		{
-			//FCMGR_PRK("[Del fdb] Lut[%d]'s fdb->dst->state is %s", pLutEntry->lutIdx, br_port_state_names[pFdb->dst->state]);
+			//FCMGR_PRK("[Del fdb] Lut[%d]'s dst->state is %s", pLutEntry->lutIdx, br_port_state_names[pFdb->dst->state]);
 			fdb_used = FALSE;
 		}
 		else
 		{
-			if(fdb->dst->dev)
+			if(dst->dev)
 			{
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5,10,0)
 				//there is no br_port_exists in Linux 5.10
-				if((fdb->dst->dev->priv_flags & IFF_BRIDGE_PORT)==0x0)
+				if((dst->dev->priv_flags & IFF_BRIDGE_PORT)==0x0)
 #else
-				if(br_port_exists(fdb->dst->dev)==0x0)
+				if(br_port_exists(dst->dev)==0x0)
 #endif
 				{
 					//FCMGR_PRK("[Del fdb] Lut[%d]'s dev is not bridge port", pLutEntry->lutIdx);
@@ -616,7 +635,7 @@ int rtk_fc_fdb_time_refresh(struct net_device *br_netdev, unsigned char *mac, un
 			}
 			else
 			{
-				//FCMGR_PRK("[Del fdb] Lut[%d]'s fdb->dst->dev is %s", pLutEntry->lutIdx, (fdb->dst->dev==NULL)?"NULL":"illegal");
+				//FCMGR_PRK("[Del fdb] Lut[%d]'s dst->dev is %s", pLutEntry->lutIdx, (dst->dev==NULL)?"NULL":"illegal");
 				fdb_used = FALSE;
 			}
 		}
@@ -627,9 +646,11 @@ int rtk_fc_fdb_time_refresh(struct net_device *br_netdev, unsigned char *mac, un
 		//Update Linux fdb
 		fdb->updated = jiffies;
 		spin_unlock_bh(&br->hash_lock);
+		rcu_read_unlock();
 		return SUCCESS;
 	}else{
 		spin_unlock_bh(&br->hash_lock);
+		rcu_read_unlock();
 		return FAIL;
 	}
 }
@@ -642,6 +663,7 @@ int rtk_fc_fdb_time_get(struct net_device *br_netdev, unsigned char *mac, unsign
 {
 	struct net_bridge *br = NULL;
 	struct net_bridge_fdb_entry *fdb = NULL;
+	struct net_bridge_port *dst = NULL;
 	bool find = FALSE;
 
 	if(br_netdev==NULL || mac==NULL || fc_fdb==NULL)
@@ -661,10 +683,11 @@ int rtk_fc_fdb_time_get(struct net_device *br_netdev, unsigned char *mac, unsign
 
 	fdb = rtk_fc_ext_br_fdb_get(br, mac, vid);
 
-	if(fdb && fdb->dst && (fdb->dst->state==BR_STATE_LEARNING || fdb->dst->state==BR_STATE_FORWARDING)){
+	dst = rtk_fc_fdb_port(fdb);
+	if(dst && (dst->state==BR_STATE_LEARNING || dst->state==BR_STATE_FORWARDING)){
 		find = TRUE;
 		fc_fdb->updated = fdb->updated;
-		fc_fdb->br_port_netdev = fdb->dst->dev;
+		fc_fdb->br_port_netdev = dst->dev;
 		//FCMGR_PRK("Find fdb of mac[%pM] in dev[%s]", mac, br->dev->name);
 
 	}else{
@@ -766,13 +789,7 @@ int rtk_fc_neigh_key_nud_compare(struct neighbour *neigh, rtk_fc_helper_neigh_ke
 
 int rtk_fc_neigh_nud_state_update(struct neighbour *neigh, unsigned char state, unsigned int flag)
 {
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,14,0)
-	neigh_update(neigh, NULL, state, flag, 0);
-#else
-	neigh_update(neigh, NULL, state, flag);
-#endif
-
-	return SUCCESS;
+	return rtk_fc_ext_neigh_update_state(neigh, state, flag);
 }
 
 int rtk_fc_skb_dev_alloc_skb(unsigned int length, struct sk_buff **skb)
@@ -1579,6 +1596,7 @@ int rtk_fc_helper_get_fdb_by_pvid( struct net_device *br_netdev, unsigned char *
 {
 	struct net_bridge *br = NULL;
 	struct net_bridge_fdb_entry *fdb = NULL;
+	struct net_bridge_port *dst = NULL;
 	bool find = FALSE;
 
 	//printk("pvid = %d, mac = %pM \n", pvid,mac);
@@ -1597,10 +1615,11 @@ int rtk_fc_helper_get_fdb_by_pvid( struct net_device *br_netdev, unsigned char *
 
 	fdb = rtk_fc_ext_br_fdb_get_by_pvid(br, mac, pvid);
 
-	if(fdb && fdb->dst && (fdb->dst->state==BR_STATE_LEARNING || fdb->dst->state==BR_STATE_FORWARDING)){
+	dst = rtk_fc_fdb_port(fdb);
+	if(dst && (dst->state==BR_STATE_LEARNING || dst->state==BR_STATE_FORWARDING)){
 		find = TRUE;
 		fc_fdb->updated = fdb->updated;
-		fc_fdb->br_port_netdev = fdb->dst->dev;
+		fc_fdb->br_port_netdev = dst->dev;
 		//printk("Find fdb of mac[%pM] in dev[%s]\n", mac, br->dev->name);
 
 	}else{
@@ -1818,7 +1837,8 @@ int rtk_fc_netdev_check_vxlan_dev(struct net_device *dev)
 int rtk_fc_netdev_get_vxlan_dev_vni(struct net_device *dev, int *vni)
 {
 	struct vxlan_dev *vxlan = NULL;
-	if(dev == NULL)
+	const struct vxlan_config *cfg;
+	if(dev == NULL || vni == NULL)
 		return FAIL;
 
 	vxlan = netdev_priv(dev);
@@ -1826,8 +1846,14 @@ int rtk_fc_netdev_get_vxlan_dev_vni(struct net_device *dev, int *vni)
 		return FAIL;
 
 
-	//printk("vxlan->default_dst->remote_vni: %d \n", vxlan->default_dst.remote_vni);
-	*vni = vxlan->default_dst.remote_vni;
+	rcu_read_lock();
+	cfg = rcu_dereference(vxlan->cfg);
+	if (!cfg) {
+		rcu_read_unlock();
+		return FAIL;
+	}
+	*vni = cfg->vni;
+	rcu_read_unlock();
 
 	return SUCCESS;
 }

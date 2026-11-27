@@ -11825,7 +11825,7 @@ struct net_device_ops rtl_netdevops = {
 #else
 	.ndo_start_xmit = re8670_start_xmit,
 #endif
-    .ndo_do_ioctl   = re8670_ioctl,
+
     .ndo_tx_timeout = re8670_tx_timeout,
 	.ndo_set_rx_mode = re8670_set_rx_mode,
 	.ndo_set_mac_address = re8670_set_mac_addr,
@@ -12643,8 +12643,7 @@ static int of_platform_rtk_gmac_probe(struct platform_device *ofdev)
 	return 0;
 }
 
-static int of_platform_rtk_gmac_remove(struct platform_device *ofdev) {
-	return 0;
+static void of_platform_rtk_gmac_remove(struct platform_device *ofdev) {
 }
 
 static struct platform_driver of_platform_rtk_gmac_driver = {

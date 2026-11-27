@@ -1045,7 +1045,7 @@ l2addr_get_by_ip(uint32 ipaddr,struct net_device* dev,unsigned char *haddr)
 {
 	struct neighbour *n;
 	
-	n = neigh_lookup(&arp_tbl, &ipaddr,dev);
+	n = ipv4_neigh_lookup(dev, &ipaddr);
 
 	if(!n)
 	{

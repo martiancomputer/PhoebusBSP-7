@@ -370,6 +370,8 @@ u32 rtw_nvm_efuse_init(void *d)
 	struct dvobj_priv *dvobj = (struct dvobj_priv *)d;
 
 	status = rtw_flash_efuse_init(dvobj);
+	/* Optional RAM-shadow calibration, after allocation and before RF setup. */
+#include "board-calibration-test.inc"
 
 	#ifdef CONFIG_RTW_DEV_IS_SINGLE_BAND
 	_set_rfe_type(dvobj);

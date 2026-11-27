@@ -19,6 +19,8 @@
 #include <linux/mutex.h>
 #include <linux/srcu.h>
 #include <net/addrconf.h>
+#include <net/arp.h>
+#include <net/net_namespace.h>
 #include <net/netfilter/nf_conntrack.h>
 #ifdef CONFIG_RTK_FC_TCP_SPI_SUPPORT
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5,10,0)
@@ -53,10 +55,6 @@
 char _flowEntryDataPool[(RTK_FC_TABLESIZE_HW_FLOW*sizeof(int)*8) + RTK_FC_FLOWENT_ALIGNBUF];
 #endif
 
-extern struct neigh_table arp_tbl;
-#if IS_ENABLED(CONFIG_IPV6)
-extern struct neigh_table nd_tbl;
-#endif
 
 
 int (*g_smp_call_function_single_async)(int cpu, __call_single_data_t *csd);
@@ -334,8 +332,10 @@ bool rtk_fc_ext_br_allowed_ingress(struct net_bridge *br,
 
 	if(!p)
 		return 0;
-	else
-		return br_allowed_ingress(br, nbp_vlan_group_rcu(p), skb, vid, &state, &vlan);
+	/* Linux 7.4 returns the effective VLAN through the VLAN object. */
+	bool allowed = br_allowed_ingress(br, nbp_vlan_group_rcu(p), skb, &state, &vlan);
+	*vid = allowed && vlan ? vlan->vid : 0;
+	return allowed;
 
 #elif LINUX_VERSION_CODE >= KERNEL_VERSION(4,4,0)
 
@@ -534,18 +534,30 @@ void rtk_fc_g_synchronize_rcu(void)
 	return;
 }
 
+/* neigh_update is internal to the 7.4 network core; keep the module's
+ * state-only operation behind the built-in compatibility adapter.
+ */
+int rtk_fc_ext_neigh_update_state(struct neighbour *neigh, u8 state, u32 flags)
+{
+	return neigh_update(neigh, NULL, state, flags, 0);
+}
+
 int  rtk_fc_neigh_for_each_read(struct neigh_table *tbl, int (*cb)(struct neighbour *, unsigned char *), unsigned char *mac)
 {
 	int chain;
 	struct neigh_hash_table *nht;
 	int ret = -1;
 
+	if (!tbl)
+		return ret;
 	rtk_fc_g_rcu_read_lock_bh();
 	/* Rehash moves each neighbour's hash link between buckets. Pin the
 	 * table for a complete existence scan, as neigh_for_each() does.
 	 */
 	spin_lock(&tbl->lock);
 	nht = rcu_dereference_bh(tbl->nht);
+	if (!nht)
+		goto unlock;
 
 	for (chain = 0; chain < (1 << nht->hash_shift); chain++) {
 		struct neighbour *n;
@@ -558,27 +570,30 @@ int  rtk_fc_neigh_for_each_read(struct neigh_table *tbl, int (*cb)(struct neighb
 		if(ret == 0)
 			break;
 	}
+unlock:
 	spin_unlock(&tbl->lock);
 	rtk_fc_g_rcu_read_unlock_bh();
 
 	return ret;
 }
 
+/* The hardware flow cache serves the initial network namespace. */
 int  rtk_fc_g_neigh_for_each_read_v4(int (*cb)(struct neighbour *, unsigned char *), unsigned char *mac)
 {
-	return rtk_fc_neigh_for_each_read(&arp_tbl, cb, mac);
+	return rtk_fc_neigh_for_each_read(arp_table(&init_net), cb, mac);
 }
 
 int  rtk_fc_g_neigh_for_each_read_v6(int (*cb)(struct neighbour *, unsigned char *), unsigned char *mac)
 {
-	return rtk_fc_neigh_for_each_read(&nd_tbl, cb, mac);
+	return rtk_fc_neigh_for_each_read(init_net.neigh_tables[NEIGH_ND_TABLE], cb, mac);
 }
 	
 int rtk_fc_neigh_enumerate(struct neigh_table *tbl, void (*cb)(struct neighbour *, void *), void *cookie)
 {
 	int ret=FAIL;
 
-	if(cb==NULL || cookie==NULL) return ret;
+	if (!tbl || !cb || !cookie)
+		return ret;
 
 	neigh_for_each(tbl, cb, cookie);
 
@@ -587,12 +602,12 @@ int rtk_fc_neigh_enumerate(struct neigh_table *tbl, void (*cb)(struct neighbour 
 
 int rtk_fc_g_neighv4_enumerate(void (*cb)(struct neighbour *, void *), void *cookie)
 {
-	return rtk_fc_neigh_enumerate(&arp_tbl, cb, cookie);
+	return rtk_fc_neigh_enumerate(arp_table(&init_net), cb, cookie);
 }
 
 int rtk_fc_g_neighv6_enumerate(void (*cb)(struct neighbour *, void *), void *cookie)
 {
-	return rtk_fc_neigh_enumerate(&nd_tbl, cb, cookie);
+	return rtk_fc_neigh_enumerate(init_net.neigh_tables[NEIGH_ND_TABLE], cb, cookie);
 }
 int rtk_fc_g_irq_set_affinity_hint(unsigned int irq, const struct cpumask *m)
 {
@@ -774,6 +789,7 @@ EXPORT_SYMBOL(rtk_fc_g_rcu_read_lock_bh);
 EXPORT_SYMBOL(rtk_fc_g_rcu_read_unlock_bh);
 EXPORT_SYMBOL(rtk_fc_g_call_rcu);
 EXPORT_SYMBOL(rtk_fc_g_synchronize_rcu);
+EXPORT_SYMBOL(rtk_fc_ext_neigh_update_state);
 EXPORT_SYMBOL(rtk_fc_g_neigh_for_each_read_v4);
 EXPORT_SYMBOL(rtk_fc_g_neigh_for_each_read_v6);
 EXPORT_SYMBOL(rtk_fc_g_neighv4_enumerate);

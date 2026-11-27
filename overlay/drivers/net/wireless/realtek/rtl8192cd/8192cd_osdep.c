@@ -13748,6 +13748,20 @@ static void free_site_survey_res(struct ss_res *res)
 
 
 #if defined(__LINUX_2_6__) && !defined(CONFIG_COMPAT_NET_DEV_OPS)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
+/* Modern netdev private ioctl dispatch no longer falls back to ndo_do_ioctl.
+ * Expose the capability-checked RAM MIB operations used by management. */
+static int rtl8192cd_private_ioctl(struct net_device *dev, struct ifreq *ifr,
+                                      void __user *data, int cmd)
+{
+    if (!capable(CAP_NET_ADMIN))
+        return -EPERM;
+    if (cmd != SIOCDEVPRIVATE + 1 && cmd != SIOCDEVPRIVATE + 2)
+        return -EOPNOTSUPP;
+    return rtl8192cd_ioctl(dev, ifr, cmd);
+}
+#endif
+
 static const struct net_device_ops rtl8192cd_netdev_ops = {
         .ndo_open               = rtl8192cd_open,
         .ndo_stop               = rtl8192cd_close,
@@ -13766,7 +13780,10 @@ static const struct net_device_ops rtl8192cd_netdev_ops = {
 #else
         .ndo_get_stats          = rtl8192cd_get_stats,
 #endif
-        .ndo_do_ioctl           = rtl8192cd_ioctl,
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
+	.ndo_siocdevprivate = rtl8192cd_private_ioctl,
+#endif
         .ndo_start_xmit         = rtl8192cd_start_xmit,
 #if defined(CONFIG_NETDEV_MULTI_TX_QUEUE) && !defined(CONFIG_RTL_TRIBAND_SUPPORT)
         .ndo_select_queue       = rtl8192cd_select_queue,
@@ -13792,7 +13809,10 @@ static const struct net_device_ops rtl8192cd_netdev_ops_usb = {
 #else
         .ndo_get_stats          = rtl8192cd_get_stats,
 #endif
-        .ndo_do_ioctl           = rtl8192cd_ioctl,
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
+	.ndo_siocdevprivate = rtl8192cd_private_ioctl,
+#endif
         .ndo_start_xmit         = rtl8192cd_start_xmit,
 #ifdef CONFIG_NETDEV_MULTI_TX_QUEUE
         .ndo_select_queue       = rtl8192cd_select_queue,
@@ -13815,7 +13835,10 @@ static const struct net_device_ops mesh_netdev_ops = {
 #else
         .ndo_get_stats          = rtl8192cd_get_stats,
 #endif
-        .ndo_do_ioctl           = rtl8192cd_ioctl,
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
+	.ndo_siocdevprivate = rtl8192cd_private_ioctl,
+#endif
         .ndo_start_xmit         = mesh_start_xmit,
 };
 #endif
@@ -17529,6 +17552,8 @@ if (GET_HCI_TYPE(priv) == RTL_HCI_PCIE) {
 	if (rc)
 		goto err_out_dev;
 #endif
+/* After adapter/eFuse reads, before registration and RF initialization. */
+#include "board-calibration-test.inc"
 
 #if defined(UNIVERSAL_REPEATER) || defined(MBSSID)
 	if (IS_ROOT_INTERFACE(priv))  // is root interface
@@ -18365,7 +18390,10 @@ static const struct net_device_ops rtl8192cd_rtl_pseudodev_ops = {
         .ndo_stop               = rtl8192cd_close,
         .ndo_set_mac_address    = rtl_pseudo_dev_set_hwaddr,
         .ndo_get_stats          = rtl8192cd_get_stats,
-        .ndo_do_ioctl           = rtl8192cd_ioctl,
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
+	.ndo_siocdevprivate = rtl8192cd_private_ioctl,
+#endif
         .ndo_start_xmit         = rtl8192cd_start_xmit,
 };
 #endif
@@ -18444,7 +18472,10 @@ static const struct net_device_ops rtl8192cd_pseudodev_ops = {
 #else
         .ndo_get_stats          = rtl8192cd_get_stats,
 #endif
-        .ndo_do_ioctl           = rtl8192cd_ioctl,
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
+	.ndo_siocdevprivate = rtl8192cd_private_ioctl,
+#endif
         .ndo_start_xmit         = rtl8192cd_start_xmit,
 };
 #endif

@@ -20611,7 +20611,13 @@ void rtk_fc_proc_init(void)
 				break;
 		}
 
-		p = RTK_FC_HELPER_MGR_PROC_CREATE_DATA(fcProc[i].name, S_IRUGO, tmpDir, fcProc[i].pProc_fops, NULL);
+		/* The management worker retains NET_ADMIN and ordinary root-owner
+         * access, without DAC override. Keep reads public and permit the
+         * root-owned acceleration-mode control to be written directly. */
+        p = RTK_FC_HELPER_MGR_PROC_CREATE_DATA(fcProc[i].name,
+                (fcProc[i].set == rtk_fc_proc_hwnat_mode_selection_set) ?
+                (S_IRUGO | S_IWUSR) : S_IRUGO,
+                tmpDir, fcProc[i].pProc_fops, NULL);
 		if(!p){
 			printk("create proc %s failed!\n",fcProc[i].name);
 		}

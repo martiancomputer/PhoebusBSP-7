@@ -19,6 +19,7 @@
 #include <linux/inetdevice.h>
 #include <linux/icmp.h>
 #include <linux/kmod.h>
+#include <linux/umh.h>
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4,14,0)
 #include <linux/seg6.h>		/* for SRv6 */
 #endif

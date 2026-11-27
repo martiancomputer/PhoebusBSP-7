@@ -17,3 +17,9 @@ __pycache__/
 
 # Local README draft, reviewed before it replaces README.md.
 /proposal.md
+
+# Local diagnostic proposal.
+/suggested_fix.md
+
+# Private investigation backlog.
+/todo.md

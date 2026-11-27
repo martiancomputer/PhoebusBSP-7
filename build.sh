@@ -1,5 +1,5 @@
 #!/bin/sh
-# PhoebusBSP-7 — build a bootable mainline Linux 7.3 for RTL9607C/Cv2.
+# PhoebusBSP-7 — build a bootable mainline Linux 7.4-rc3 for RTL9607C/Cv2.
 #
 # Reconstructs the ported kernel tree from three ingredients:
 #   1. pristine upstream linux-${KVER} (downloaded)
@@ -12,7 +12,7 @@
 set -e
 
 BSP=$(cd "$(dirname "$0")" && pwd)
-KVER="${KVER:-7.3}"
+KVER="${KVER:-7.4-rc3}"
 KMAJ="${KVER%%.*}"                   # 7 -> cdn.kernel.org/pub/linux/kernel/v7.x
 SDK="$BSP/sdk"                       # Phoebus-SDK submodule
 WORK="$BSP/build"
@@ -20,6 +20,17 @@ K="$WORK/linux-$KVER"
 PRISTINE="$WORK/pristine/linux-$KVER"
 CROSS_COMPILE="${CROSS_COMPILE:-mips-buildroot-linux-gnu-}"
 JOBS="${JOBS:-$(nproc)}"
+IMAGE_NAME="${IMAGE_NAME:-uImage}"
+BOOT_COMPRESSION="${BOOT_COMPRESSION:-lzma}"
+case "$BOOT_COMPRESSION" in
+    lzma|gz) ;;
+    *) echo 'BOOT_COMPRESSION must be lzma or gz' >&2; exit 1 ;;
+esac
+case "$IMAGE_NAME" in ''|.*|*[!A-Za-z0-9_.-]*) echo 'Invalid image output name' >&2; exit 1 ;; esac
+KERNEL_MIRROR_URL="${KERNEL_MIRROR_URL:-}"
+if [ -z "$KERNEL_MIRROR_URL" ] && [ -f "$SDK/secrets/kernel-mirror.url" ]; then
+    KERNEL_MIRROR_URL=$(cat "$SDK/secrets/kernel-mirror.url")
+fi
 
 [ -d "$SDK/vendor/realtek-net" ] || { echo "ERROR: Phoebus-SDK submodule missing. Run: git submodule update --init"; exit 1; }
 
@@ -49,6 +60,9 @@ export KBUILD_BUILD_USER=builder KBUILD_BUILD_HOST=build
 # pristine cache and reconstruct the disposable build tree for every run.
 mkdir -p "$WORK/pristine"; cd "$WORK"
 if [ ! -d "$PRISTINE" ]; then
+    if [ -n "$KERNEL_MIRROR_URL" ]; then
+        git clone --depth 1 --branch "v$KVER" --single-branch "$KERNEL_MIRROR_URL" "$PRISTINE"
+    else
 	case "$KVER" in
 	*-rc*) git clone --depth 1 --branch "v$KVER" --single-branch \
 		       https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git \
@@ -63,6 +77,7 @@ if [ ! -d "$PRISTINE" ]; then
 				https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git "$PRISTINE"
 		fi ;;
 	esac
+    fi
 fi
 EXPECTED_KVER="$KVER"
 case "$KVER" in
@@ -74,6 +89,13 @@ test "$(make -s -C "$PRISTINE" kernelversion)" = "$EXPECTED_KVER" || {
 	echo "ERROR: pristine cache is not Linux $KVER: $PRISTINE" >&2
 	exit 1
 }
+if [ "$KVER" = 7.4-rc3 ]; then
+    EXPECTED_COMMIT=aebb7274476403040d582c61478df8f4a7bf9cd3
+    test "$(git -C "$PRISTINE" rev-parse HEAD)" = "$EXPECTED_COMMIT" || {
+        echo 'ERROR: Linux 7.4-rc3 cache does not match the reviewed release tag' >&2
+        exit 1
+    }
+fi
 rm -rf "$K"
 cp -a --reflink=auto "$PRISTINE" "$K"
 
@@ -104,6 +126,10 @@ cp -a "$SDK/vendor/include/dt-bindings/soc/9607xc_irqs.h"        "$K/include/dt-
 # (overlay/ holds the exact ported sources — robust against the CRLF/fuzz that a
 #  unified-diff patch trips on; docs/port-vs-upstream-*.diff is the human changelog)
 cp -a "$BSP/overlay/." "$K/"
+if [ -z "${RADIO_CALIBRATION_JSON:-}" ] && [ -f "$SDK/secrets/radio-calibration.json" ]; then
+    RADIO_CALIBRATION_JSON="$SDK/secrets/radio-calibration.json"
+fi
+python3 "$BSP/tools/embed-radio-calibration.py" "$K" ${RADIO_CALIBRATION_JSON:+"$RADIO_CALIBRATION_JSON"}
 patch -d "$K" -p1 < "$BSP/patches/proc-entry-inode-id.patch"
 
 # --- 5. rootfs (BEFORE the kernel: the initramfs is baked in during the kernel build) ---
@@ -134,7 +160,7 @@ make -C "$K" olddefconfig
 # removed without rebooting the router.  Install only the resulting module in
 # the initramfs; the normal module install machinery would copy every enabled
 # module and needlessly inflate this diagnostic image.
-make -C "$K" -j"$JOBS" uImage.lzma
+make -C "$K" -j"$JOBS" "uImage.$BOOT_COMPRESSION"
 make -C "$K" -j"$JOBS" \
 	drivers/net/ethernet/realtek/rtl86900/FleetConntrackDriver/rtk_fc.ko
 KREL=$(make -s -C "$K" kernelrelease)
@@ -145,27 +171,57 @@ MODDIR="$WORK/rootfs-tree/lib/modules/$KREL/kernel/drivers/net/ethernet/realtek"
 mkdir -p "$MODDIR"
 cp "$FC_KO" "$MODDIR/rtk_fc.ko"
 printf 'kernel/drivers/net/ethernet/realtek/rtk_fc.ko:\n' > "$WORK/rootfs-tree/lib/modules/$KREL/modules.dep"
+# Programs stay compressed in RAM; /etc, /run, /tmp and /var remain writable.
+# Preserve the normal staging tree for incremental rebuilds and inspection.
+sh "$BSP/tools/build-rescue.sh"
+if grep -q '^CONFIG_NET_SCH_CAKE=m$' "$K/.config"; then
+	make -C "$K" -j"$JOBS" net/sched/sch_cake.ko
+	install -D -m 0644 "$K/net/sched/sch_cake.ko" "$WORK/rootfs-tree/lib/modules/$KREL/kernel/net/sched/sch_cake.ko"
+else
+	rm -f "$WORK/rootfs-tree/lib/modules/$KREL/kernel/net/sched/sch_cake.ko"
+fi
+if command -v depmod >/dev/null 2>&1; then
+	cp "$K/modules.builtin" "$K/modules.builtin.modinfo" "$WORK/rootfs-tree/lib/modules/$KREL/"
+	printf 'kernel/drivers/net/ethernet/realtek/rtk_fc.ko\n' > "$WORK/rootfs-tree/lib/modules/$KREL/modules.order"
+	depmod -b "$WORK/rootfs-tree" "$KREL"
+fi
+python3 "$BSP/tools/pack-ram-rootfs.py" "$WORK/rootfs-tree" "$WORK/ram-rootfs" "$WORK/rescue/busybox-static"
+sed -i 's|^CONFIG_INITRAMFS_SOURCE=.*|CONFIG_INITRAMFS_SOURCE="../ram-rootfs ../../sdk/rootfs/initramfs-devnodes.txt"|' "$K/.config"
+if [ "$BOOT_COMPRESSION" = gz ]; then
+    # The programs are already compressed in SquashFS. Let the outer gzip
+    # stream compress the archive headers and writable skeleton once.
+    "$K/scripts/config" --file "$K/.config" -d INITRAMFS_COMPRESSION_GZIP -e INITRAMFS_COMPRESSION_NONE
+fi
+make -C "$K" olddefconfig
 # The first link supplies Module.symvers. Force regeneration of the embedded
 # archive now that rtk_fc.ko has been installed into its source directory.
 rm -f "$K/usr/initramfs_data.cpio" "$K/usr/initramfs_data.cpio.lz4" \
 	"$K/usr/initramfs_inc_data"
-make -C "$K" -j"$JOBS" uImage.lzma
+make -C "$K" -j"$JOBS" "uImage.$BOOT_COMPRESSION"
 
 # --- 7. package ---
 # (initramfs is baked in via CONFIG_INITRAMFS_SOURCE; for a separate squashfs+vm.img
 #  use the SDK image tools — see README)
 mkdir -p "$BSP/images"
-cp "$K/arch/mips/boot/uImage.lzma" "$BSP/images/uImage"
+cp "$K/arch/mips/boot/uImage.$BOOT_COMPRESSION" "$BSP/images/$IMAGE_NAME.next"
+mv "$BSP/images/$IMAGE_NAME.next" "$BSP/images/$IMAGE_NAME"
+if grep -q '^CONFIG_KEXEC=y$' "$K/.config"; then
+    # MIPS kexec loaders use ELF program segments; retain a stripped companion.
+    "${CROSS_COMPILE}objcopy" --strip-debug "$K/vmlinux" "$BSP/images/vmlinux-$KVER-test.elf.next"
+    mv "$BSP/images/vmlinux-$KVER-test.elf.next" "$BSP/images/vmlinux-$KVER-test.elf"
+    gzip -n -c "$BSP/images/vmlinux-$KVER-test.elf" > "$BSP/images/vmlinux-$KVER-test.elf.gz.next"
+    mv "$BSP/images/vmlinux-$KVER-test.elf.gz.next" "$BSP/images/vmlinux-$KVER-test.elf.gz"
+fi
 # The rootfs is baked into the kernel, so uImage IS the initramfs image. The
 # TFTP/boot scripts in use fetch it as `uImage-initramfs`, so publish that name
 # too. A SYMLINK, deliberately, not a copy: a stale second copy that some step
 # forgets to refresh has already cost real flash cycles, and a link cannot go
 # stale relative to what it points at.
-ln -sfn uImage "$BSP/images/uImage-initramfs"
+if [ "$IMAGE_NAME" = uImage ]; then ln -sfn uImage "$BSP/images/uImage-initramfs"; fi
 echo
-echo "Build complete: $BSP/images/uImage  (load 0x80001000)"
-echo "               (also linked as images/uImage-initramfs for TFTP boot scripts)"
+echo "Build complete: $BSP/images/$IMAGE_NAME  (load 0x80001000)"
+echo "               (versioned test outputs preserve the current TFTP image)"
 echo "RAM-boot test on the board (no flash writes):"
 echo "  U-Boot> setenv bootargs console=ttyS0,115200 loglevel=8"
-echo "  U-Boot> loady 0x83000000    (send images/uImage via ymodem)"
+echo "  U-Boot> loady 0x83000000    (send images/$IMAGE_NAME via ymodem)"
 echo "  U-Boot> bootm 0x83000000"

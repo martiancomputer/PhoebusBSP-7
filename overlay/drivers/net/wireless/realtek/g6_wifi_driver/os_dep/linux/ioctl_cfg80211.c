@@ -2414,6 +2414,51 @@ static int cfg80211_rtw_del_key(struct wiphy *wiphy, struct net_device *ndev,
 		psecuritypriv->bWepDefaultKeyIdxSet = 0;
 	}
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE)
+	if (pairwise) {
+		struct sta_info *sta;
+		int ret;
+
+		if (!mac_addr || is_multicast_ether_addr(mac_addr) ||
+		    key_index >= 4)
+			return -EINVAL;
+		sta = rtw_get_stainfo(&padapter->stapriv, mac_addr);
+		/* hostapd also deletes keys after the station has been removed. */
+		if (!sta)
+			return 0;
+		/* Removing an inactive alternate key must not close the live port. */
+		if (!(sta->key_installed[0] & ~BIT(key_index)))
+			sta->ieee8021x_blocked = _TRUE;
+		if (!sta->phl_sta)
+			return -ENOENT;
+
+		/* DEL_KEY used to acknowledge success without removing the PTK.
+		 * Cached SAE reconnects can reuse this peer before a full SAE exchange
+		 * resets it. Finish hardware deletion synchronously: a queued delete
+		 * could instead erase the replacement key installed by the next login.
+		 * Preserve installed flags/material on error so deletion can be retried.
+		 */
+		if (sta->key_installed[0] & BIT(key_index)) {
+			ret = rtw_hw_del_key(padapter, sta, key_index, 0,
+					     PHL_CMD_DIRECTLY, 0);
+			if (ret)
+				return -EIO;
+		}
+		if (!sta->key_installed[0]) {
+			sta->bpairwise_key_installed = _FALSE;
+			sta->dot118021XPrivacy = _NO_PRIVACY_;
+			memzero_explicit(&sta->dot118021x_UncstKey,
+					sizeof(sta->dot118021x_UncstKey));
+			memzero_explicit(&sta->dot11tkiptxmickey,
+					sizeof(sta->dot11tkiptxmickey));
+			memzero_explicit(&sta->dot11tkiprxmickey,
+					sizeof(sta->dot11tkiprxmickey));
+			sta->dot11txpn.val = 0;
+			sta->dot11rxpn.val = 0;
+		}
+		return 0;
+	}
+#endif
 	return 0;
 }
 
@@ -4908,6 +4953,9 @@ static int cfg80211_rtw_set_txpower(struct wiphy *wiphy,
 		default:
 			return -EOPNOTSUPP;
 	}
+#else
+	/* Keep the percentage MIB path; do not claim a standard setting was applied. */
+	return type == NL80211_TX_POWER_AUTOMATIC ? 0 : -EOPNOTSUPP;
 #endif
 	return 0;
 }
@@ -4927,7 +4975,7 @@ static int cfg80211_rtw_get_txpower(struct wiphy *wiphy,
 #else
 	RTW_INFO("%s\n", __func__);
 
-	*dbm = (12);
+	return -EOPNOTSUPP;
 #endif
 
 	return 0;
@@ -5470,7 +5518,11 @@ static int rtw_cfg80211_add_monitor_if(_adapter *padapter, char *name, struct ne
 	mon_wdev->iftype = NL80211_IFTYPE_MONITOR;
 	mon_ndev->ieee80211_ptr = mon_wdev;
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
+	ret = cfg80211_register_netdevice(mon_ndev);
+#else
 	ret = register_netdevice(mon_ndev);
+#endif
 	if (ret)
 		goto out;
 
@@ -5660,7 +5712,11 @@ static int cfg80211_rtw_del_virtual_intf(struct wiphy *wiphy,
 		pwdev_priv = adapter_wdev_data(adapter);
 
 		if (ndev == pwdev_priv->pmon_ndev) {
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
+			cfg80211_unregister_netdevice(ndev);
+#else
 			unregister_netdevice(ndev);
+#endif
 			pwdev_priv->pmon_ndev = NULL;
 			pwdev_priv->ifname_mon[0] = '\0';
 			RTW_INFO(FUNC_NDEV_FMT" remove monitor ndev\n", FUNC_NDEV_ARG(ndev));
@@ -6988,7 +7044,8 @@ static int	cfg80211_rtw_change_bss(struct wiphy *wiphy, struct net_device *ndev,
 */
 	RTW_INFO("ap_isolate=%d\n", params->ap_isolate);
 #ifndef CONFIG_OPENSYNC
-	pregpriv->wifi_mib.block_relay = params->ap_isolate;
+	if (params->ap_isolate >= 0)
+		pregpriv->wifi_mib.block_relay = !!params->ap_isolate;
 #endif
 
 #if defined(CONFIG_ETHER_PKT_AGG)
@@ -11919,17 +11976,29 @@ int	cfg80211_rtw_get_antenna(struct wiphy *wiphy, u32 *tx_ant, u32 *rx_ant)
  * wireless_dev *. Note set_default_key did NOT change and still takes a
  * net_device * -- do not "fix" it to match its neighbours. */
 static int ph_add_key(struct wiphy *w, struct wireless_dev *wdev, int link_id,
-	u8 key_index, bool pairwise, const u8 *mac_addr, struct key_params *params)
-{ return cfg80211_rtw_add_key(w, wdev->netdev, key_index, pairwise, mac_addr, params); }
+	u8 key_index, enum nl80211_key_type key_type, const u8 *mac_addr, struct key_params *params)
+{
+    /* Linux 7.4 distinguishes control-integrity keys from data keys. */
+    if (key_type != NL80211_KEYTYPE_GROUP && key_type != NL80211_KEYTYPE_PAIRWISE)
+        return -EOPNOTSUPP;
+ return cfg80211_rtw_add_key(w, wdev->netdev, key_index, key_type == NL80211_KEYTYPE_PAIRWISE, mac_addr, params); }
 
 static int ph_get_key(struct wiphy *w, struct wireless_dev *wdev, int link_id,
-	u8 keyid, bool pairwise, const u8 *mac_addr, void *cookie,
+	u8 keyid, enum nl80211_key_type key_type, const u8 *mac_addr, void *cookie,
 	void (*cb)(void *, struct key_params *))
-{ return cfg80211_rtw_get_key(w, wdev->netdev, keyid, pairwise, mac_addr, cookie, cb); }
+{
+    /* Linux 7.4 distinguishes control-integrity keys from data keys. */
+    if (key_type != NL80211_KEYTYPE_GROUP && key_type != NL80211_KEYTYPE_PAIRWISE)
+        return -EOPNOTSUPP;
+ return cfg80211_rtw_get_key(w, wdev->netdev, keyid, key_type == NL80211_KEYTYPE_PAIRWISE, mac_addr, cookie, cb); }
 
 static int ph_del_key(struct wiphy *w, struct wireless_dev *wdev, int link_id,
-	u8 key_index, bool pairwise, const u8 *mac_addr)
-{ return cfg80211_rtw_del_key(w, wdev->netdev, key_index, pairwise, mac_addr); }
+	u8 key_index, enum nl80211_key_type key_type, const u8 *mac_addr)
+{
+    /* Linux 7.4 distinguishes control-integrity keys from data keys. */
+    if (key_type != NL80211_KEYTYPE_GROUP && key_type != NL80211_KEYTYPE_PAIRWISE)
+        return -EOPNOTSUPP;
+ return cfg80211_rtw_del_key(w, wdev->netdev, key_index, key_type == NL80211_KEYTYPE_PAIRWISE, mac_addr); }
 
 static int ph_set_default_key(struct wiphy *w, struct net_device *nd, int link_id,
 	u8 key_index, bool unicast, bool multicast)
@@ -12345,6 +12414,11 @@ void rtw_wdev_unregister(struct wireless_dev *wdev)
 
 	if (pwdev_priv->pmon_ndev) {
 		RTW_INFO("%s, unregister monitor interface\n", __func__);
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
+		if (!rtw_rtnl_lock_needed(adapter_to_dvobj(adapter)))
+			cfg80211_unregister_netdevice(pwdev_priv->pmon_ndev);
+		else
+#endif
 		unregister_netdev(pwdev_priv->pmon_ndev);
 	}
 }

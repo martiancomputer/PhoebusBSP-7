@@ -2867,12 +2867,23 @@ void rtw_parse_vendor_vw_sta(_adapter *padapter, struct sta_info *pstat)
 #ifdef CONFIG_IOCTL_CFG80211
 static inline u8 issue_assoc_rsp_by_driver(struct sta_info *psta)
 {
+#if defined(RTW_USE_CFG80211_STA_EVENT) || defined(COMPAT_KERNEL_RELEASE)
+	/* NEW_STATION reports an association already accepted by the driver.
+	 * hostapd does not send an Association Response for that notification.
+	 * PMKID-only requests must therefore be answered here before EAPOL;
+	 * otherwise cached SAE retries receive M1 while still unassociated.
+	 * Keep FT/OWE response ownership unchanged. Authorization still requires
+	 * hostapd's PMKID validation and completed four-way handshake.
+	 */
+	return !(psta->process_assoc_req_by_hapd & ~ASSOC_REQ_HAS_PMKID);
+#else
 	return (!psta->process_assoc_req_by_hapd);
+#endif
 }
 
 static inline u8 send_assoc_rsp_by_hostapd(struct sta_info *psta)
 {
-	u8 ret = (!!psta->process_assoc_req_by_hapd);
+	u8 ret = !issue_assoc_rsp_by_driver(psta);
 
 	/* Reset to default here since sta_info might be reused later */
 	psta->process_assoc_req_by_hapd = ASSOC_REQ_DEFAULT_VALUE;

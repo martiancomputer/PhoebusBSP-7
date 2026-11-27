@@ -1,0 +1,10 @@
+set(tftp_tests protocol_tests)
+if(NOT WIN32)
+  list(APPEND tftp_tests filesystem_tests)
+endif()
+
+foreach(name IN LISTS tftp_tests)
+  add_executable(${name} ${name}.c)
+  target_link_libraries(${name} PRIVATE tftp_core)
+  add_test(NAME ${name} COMMAND ${name})
+endforeach()
