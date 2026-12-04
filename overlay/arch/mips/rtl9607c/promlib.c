@@ -10,7 +10,7 @@ void prom_printf(char *fmt, ...)
 	char *bptr;
 
 	va_start(args, fmt);
-	vsprintf(ppbuf, fmt, args);
+	vscnprintf(ppbuf, sizeof(ppbuf), fmt, args);
 
 	bptr = ppbuf;
 

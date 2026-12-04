@@ -25,6 +25,14 @@ IMAGES=$(cd "$(dirname "$0")/../images" && pwd)
 
 SERVER=$SCRIPT_DIR/tftp-server/tftp-server
 IMAGE=${TFTP_IMAGE:-uImage}
+WINDOW=${TFTP_WINDOW_SIZE:-512}
+PORT=${TFTP_PORT:-1069}
+case "$PORT" in ''|*[!0-9]*) echo "Invalid TFTP_PORT" >&2; exit 1 ;; esac
+[ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] ||
+    { echo "TFTP_PORT must be 1..65535" >&2; exit 1; }
+case "$WINDOW" in ''|*[!0-9]*) echo "Invalid TFTP_WINDOW_SIZE" >&2; exit 1 ;; esac
+[ "$WINDOW" -ge 1 ] && [ "$WINDOW" -le 1024 ] ||
+    { echo "TFTP_WINDOW_SIZE must be 1..1024" >&2; exit 1; }
 MODE=${TFTP_MODE:-linux}
 case "$MODE" in
     linux) LOAD_ADDR=0x83000000 ;;
@@ -94,11 +102,12 @@ echo "tftp root : $IMAGES"
 # similar VPN clients install nftables rules that drop anything not going out
 # their tunnel, and that drop is invisible to tcpdump and to every /proc
 # counter.
+DIAG_DIR=$(mktemp -d /tmp/tftp-session.XXXXXXXX)
 if command -v nft >/dev/null 2>&1; then
 	RULES=$(nft list ruleset 2>/dev/null)
 	if [ -n "$RULES" ]; then
-		echo "$RULES" > /tmp/phoebus-nft.txt
-		echo "firewall  : $(echo "$RULES" | grep -c .) lines of nftables rules -> /tmp/phoebus-nft.txt"
+		echo "$RULES" > "$DIAG_DIR/nft.txt"
+		echo "firewall  : $(echo "$RULES" | grep -c .) lines of nftables rules -> $DIAG_DIR/nft.txt"
 		echo "$RULES" | grep -nE '\b(drop|reject)\b' | head -8 | sed 's/^/            /'
 	else
 		echo "firewall  : nftables ruleset is empty"
@@ -108,7 +117,7 @@ fi
 # --- take the interface off NetworkManager and address it -----------------
 # Hand the interface back when we exit, or the box has no internet afterwards
 # and it looks like this script broke networking.
-PCAP=/tmp/phoebus-tftp.pcap
+PCAP=$DIAG_DIR/transfer.pcap
 TCPDUMP_PID=""
 
 # Kernel counters, sampled either side of the session.
@@ -223,9 +232,11 @@ cat <<EOF
 --- paste into U-Boot (RAM only) ---------------------
 setenv ipaddr $BOARD
 setenv serverip $HOST
+setenv tftpdstp $PORT
 $MAC_ENV
 setenv tftpblocksize 1468
-setenv tftpwindowsize 16
+setenv tftpwindowsize $WINDOW
+setenv tftpquiet 1
 EOF
 
 if [ "$MODE" = chainload ]; then
@@ -245,13 +256,13 @@ printf '\nserving (Ctrl-C to stop)...\n'
 # honest about what the adapter would actually have accepted; -s0 gets whole
 # frames so checksums can be verified after the fact.
 if command -v tcpdump >/dev/null 2>&1; then
-	rm -f "$PCAP"
-	tcpdump -i "$IF" -p -s 0 -w "$PCAP" -U 2>/dev/null &
+	install -m 0600 /dev/null "$PCAP"
+	tcpdump -i "$IF" -p -s 0 -w - -U > "$PCAP" 2>/dev/null &
 	TCPDUMP_PID=$!
 	sleep 0.5
 	echo "capturing : $PCAP (pid $TCPDUMP_PID)"
 fi
 
 # Return to the shell afterward so the cleanup trap can restore the interface.
-"$SERVER" --root "$SERVE_ROOT" --bind "$HOST" --port 69 \
-    --allow-client "$BOARD/32" --max-blksize 1468 --max-window 16
+"$SERVER" --root "$SERVE_ROOT" --bind "$HOST" --port "$PORT" \
+    --allow-client "$BOARD/32" --max-blksize 1468 --max-window "$WINDOW"

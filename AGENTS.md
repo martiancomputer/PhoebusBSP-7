@@ -13,6 +13,18 @@ This repository is the mainline Linux board-support port for the RTL9607C/Cv2. P
 
 Use `git submodule update --init` and `./build.sh` for a normal build. A successful build does not establish safe module unload or long-term runtime stability; report hardware tests separately. Preserve unrelated or untracked user work.
 
+## Firmware image naming
+
+Name each new kernel image `uImage-<linux-version>-<revision>-<short-description>`.
+Use the actual Linux version, including any release-candidate suffix. Increment
+the image revision after each new patch/build iteration, for example `1.1`,
+`1.2`, `1.3`. Use a brief lowercase description with hyphens, such as
+`uImage-7.4-rc3-1.1-vht-stream-fix` or
+`uImage-6.18.39-1.2-dhcp-fix`. Check existing image names before choosing the
+next revision. Preserve previously tested images and avoid overwriting an
+existing versioned filename. Follow this naming rule when building or
+publishing a new image.
+
 ## Privacy and publication rules
 
 Treat local notes, captures, dumps, temporary debugging files, build outputs, and local configuration as private by default. Ignore those specific files or patterns; do not blanket-ignore public documentation such as `README.md` or `PROJECT.md`.

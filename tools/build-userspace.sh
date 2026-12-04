@@ -489,11 +489,14 @@ mkdir -p "$OUT/var/lib/misc" "$OUT/etc/dropbear"
 # RPK is built from reviewed sources with pinned dependency hashes.
 # RAM-boot builds never provision persistent package or firmware state.
 say "RPK RAM-boot package manager"
-"$BSP/sdk/rpk/build.sh"
-install -Dm0755 "$BSP/build/rpk/target/rpk" "$OUT/usr/bin/rpk"
+"$BSP/sdk/xpkg/build.sh"
+install -Dm0755 "$BSP/build/xpkg/target/xpkg" "$OUT/usr/bin/xpkg"
+ln -sfn xpkg "$OUT/usr/bin/rpk"
+"$BSP/tools/build-mtd-tools.sh" "$OUT"
+"$BSP/tools/nand-layout/build-tools.sh" "$OUT"
 mkdir -p "$OUT/etc/rpk"
 cp -a "$BSP/sdk/rootfs/etc/rpk/." "$OUT/etc/rpk/"
-"$BSP/sdk/rpk/provision-trial.py" "$BSP/build/rpk-trial-config" \
+"$BSP/sdk/xpkg/provision-trial.py" "$BSP/build/rpk-trial-config" \
     "$BSP/build/rpk-trial-repository" --cc "${CROSS_COMPILE}gcc"
 cp "$BSP/build/rpk-trial-config/root.pub" \
     "$BSP/build/rpk-trial-config/authorization" \

@@ -41,38 +41,7 @@ install -m 0755 "$WORK/iproute2/tc/tc" "$OUT/sbin/tc"
 for bin in "$OUT/usr/bin/wg" "$OUT/usr/sbin/ip-full" "$OUT/sbin/tc"; do
     "${CROSS_COMPILE}strip" "$bin"
 done
-TSCOMMIT=73a48057aaf5f60e4f770b398e9b7af576b01dbe
-if [ ! -d "$WORK/tailscale/.git" ]; then
-    git clone --depth 1 --branch v1.104.5 https://github.com/tailscale/tailscale.git "$WORK/tailscale"
-fi
-[ "$(git -C "$WORK/tailscale" remote get-url origin)" = https://github.com/tailscale/tailscale.git ]
-[ "$(git -C "$WORK/tailscale" rev-parse HEAD)" = "$TSCOMMIT" ]
-[ -z "$(git -C "$WORK/tailscale" status --porcelain)" ]
-# Keep the routing features exposed by the UI. The upstream extra-small
-# preset omits exit-node use, subnet advertisement and accepted routes.
-TS_FEATURES=osrouter,nattraversal,useexitnode,advertiseexitnode,advertiseroutes,useroutes,routecheck,dns,health
-TS_TAGS=$(cd "$WORK/tailscale" && GOWORK=off GOTOOLCHAIN=local \
-    go run ./cmd/featuretags --min --add="$TS_FEATURES")
-TS_TAGS="$TS_TAGS,ts_include_cli"
-TS_CACHE=$(printf '%s\n%s\n' "$TS_TAGS" "$(go version)" | sha256sum | cut -d' ' -f1)
-TS_MARKER="$WORK/.tailscale-routing-$TSCOMMIT-$TS_CACHE"
-if [ ! -f "$TS_MARKER" ] || [ ! -x "$WORK/tailscaled" ]; then
-    (cd "$WORK/tailscale"
-        CGO_ENABLED=0 GOOS=linux GOARCH=mips GOMIPS=softfloat GOWORK=off \
-            GOTOOLCHAIN=local TAGS="$TS_TAGS" \
-            ./build_dist.sh --strip -o "$WORK/tailscaled.next" ./cmd/tailscaled)
-    mv "$WORK/tailscaled.next" "$WORK/tailscaled"
-    touch "$TS_MARKER"
-fi
-# Never reuse a cached executable that omits a required routing feature.
-TS_METADATA=$(go version -m "$WORK/tailscaled")
-case "$TS_METADATA" in
-    *ts_omit_useexitnode*|*ts_omit_advertiseexitnode*|*ts_omit_advertiseroutes*|*ts_omit_useroutes*|*ts_omit_osrouter*|*ts_omit_dns,*|*ts_omit_health,*)
-        echo 'Refusing Tailscale executable with routing features omitted' >&2
-        exit 1 ;;
-esac
-install -m 0755 "$WORK/tailscaled" "$OUT/usr/sbin/tailscaled"
-ln -sfn ../sbin/tailscaled "$OUT/usr/bin/tailscale"
+"$BSP/tools/build-tailscale-runtime.sh" "$OUT"
 mkdir -p "$OUT/usr/share/router-mgmt"
 cat > "$OUT/usr/share/router-mgmt/packages.json" <<'EOF'
 {"wireguard_tools":"1.0.20260223","iproute2":"7.3.0","tailscale":"1.104.5","tailscale_features":["osrouter","nattraversal","useexitnode","advertiseexitnode","advertiseroutes","useroutes","routecheck","dns","health"],"tailscale_autostart":false,"vpn_routes_changed":false,"ntp":"BusyBox outbound client, enabled by default","iw":"6.17","ipset":"7.24","ppp":"2.5.4","dhcpcd":"10.5.2","radvd":"2.21","ca_bundle":"Mozilla 2026-10-20"}

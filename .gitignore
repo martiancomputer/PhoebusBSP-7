@@ -23,3 +23,6 @@ __pycache__/
 
 # Private investigation backlog.
 /todo.md
+
+# Private benchmark capture.
+/benchmark.csv

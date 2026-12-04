@@ -2,9 +2,11 @@
 /dts-v1/;
 
 #include "rtl9607c_soc.dtsi"
+#include "rtl9607cv2-cpu-opp.dtsi"
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/pwm/pwm.h>
+#include <dt-bindings/thermal/thermal.h>
 
 / {
 	compatible = "rtk,9607c";
@@ -139,4 +141,32 @@
 &uart0 {
 	interrupt-parent = <&gic>;
 	interrupts = <GIC_SHARED GIC_EXT_UART0 IRQ_TYPE_LEVEL_HIGH>;
+};
+
+/ {
+	soc_thermal_sensor: thermal-sensor {
+		compatible = "realtek,rtl9607c-thermal";
+		#thermal-sensor-cells = <0>;
+	};
+	thermal-zones {
+		soc-thermal {
+			polling-delay = <1000>;
+			polling-delay-passive = <250>;
+			thermal-sensors = <&soc_thermal_sensor>;
+			trips {
+				/* Engineering constraint, not a silicon maximum rating. */
+				soc_passive: passive {
+					temperature = <70000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+			};
+			cooling-maps {
+				cpu-cooling {
+					trip = <&soc_passive>;
+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+	};
 };

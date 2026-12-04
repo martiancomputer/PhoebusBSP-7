@@ -339,9 +339,9 @@ int rtk_dns_packet_recap(struct sk_buff *skb,short type)
 
 	skb_push(skb, ETH_HLEN);
 #ifdef CONFIG_RTK_SKB_MARK2
-	skb->mark2=((skb->mark2) | (1<<skb_mark));
+	skb->mark2=((skb->mark2) | (1U<<READ_ONCE(skb_mark)));
 #else
-	skb->mark=((skb->mark) | (1<<skb_mark));
+	skb->mark=((skb->mark) | (1U<<READ_ONCE(skb_mark)));
 #endif
 	dev_queue_xmit(skb);
 
@@ -387,32 +387,13 @@ static short get_domain_name(unsigned char* dns_body,char* domain_name,int body_
 	memcpy(domain_name, domain, sizeof(domain) - 1);
 	return type;
 }
-static int is_domain_name_equal(char *domain_name1, char * domain_name2)
+static int is_domain_name_equal(const char *left, const char *right)
 {
-	char temp1[128];
-	char temp2[128];
-	if(!domain_name1 || !domain_name2)
-	{
-		return 0;
-	}
-	str_to_lower(domain_name1);
-	str_to_lower(domain_name2);
-	if(!strncmp(domain_name1,"www.",4)){
-		strcpy(temp1,domain_name1+4);
-	}
-	else{
-		strcpy(temp1,domain_name1);
-	}
-	if(!strncmp(domain_name2,"www.",4)){
-		strcpy(temp2,domain_name2+4);
-	}
-	else{
-		strcpy(temp2,domain_name2);
-	}
-	if(strcmp(temp1,temp2))
-		return 0;
-	else
-		return 1;
+	if (!strncasecmp(left, "www.", 4))
+		left += 4;
+	if (!strncasecmp(right, "www.", 4))
+		right += 4;
+	return !strcasecmp(left, right);
 }
 
 static int is_valid_dns_query_header(dnsheader_t *dns_header)
@@ -603,6 +584,8 @@ static int dnstrap_en_write(struct file *file, const char *buffer,
 {
 	char tmpbuf[80];
 
+	if (count >= sizeof(tmpbuf))
+		return -E2BIG;
 	if (count < 2)
 		return -EFAULT;
 
@@ -655,6 +638,8 @@ static int dnstrap_trap_all_write(struct file *file, const char *buffer,
 {
 	char tmpbuf[80];
 
+	if (count >= sizeof(tmpbuf))
+		return -E2BIG;
 	if (count < 2)
 		return -EFAULT;
 
@@ -708,9 +693,18 @@ static int dnstrap_extra_domain_write(struct file *file, const char *buffer,
 	if (count < 2)
 		return -EFAULT;
 
-	if (buffer && !copy_from_user(extra_domain_name, buffer, 80)) {
-		extra_domain_name[count-1] = 0;
-		str_to_lower(extra_domain_name);
+	char value[sizeof(extra_domain_name)];
+	if (count > sizeof(value))
+		return -E2BIG;
+	if (buffer && !copy_from_user(value, buffer, count)) {
+		size_t len = count;
+		if (value[len - 1] == '\n')
+			len--;
+		if (len >= sizeof(value))
+			return -E2BIG;
+		value[len] = 0;
+		str_to_lower(value);
+		strscpy(extra_domain_name, value, sizeof(extra_domain_name));
 		return count;
 	}
 
@@ -757,9 +751,18 @@ static int dnstrap_domain_write(struct file *file, const char *buffer,
 	if (count < 2)
 		return -EFAULT;
 
-	if (buffer && !copy_from_user(domain_name, buffer, 80)) {
-		domain_name[count-1] = 0;
-		str_to_lower(domain_name);
+	char value[sizeof(domain_name)];
+	if (count > sizeof(value))
+		return -E2BIG;
+	if (buffer && !copy_from_user(value, buffer, count)) {
+		size_t len = count;
+		if (value[len - 1] == '\n')
+			len--;
+		if (len >= sizeof(value))
+			return -E2BIG;
+		value[len] = 0;
+		str_to_lower(value);
+		strscpy(domain_name, value, sizeof(domain_name));
 		return count;
 	}
 
@@ -804,12 +807,17 @@ static int dnstrap_skbmark_write(struct file *file, const char *buffer,
 {
 	char tmpbuf[80];
 
+	if (count >= sizeof(tmpbuf))
+		return -E2BIG;
 	if (count < 2)
 		return -EFAULT;
 
 	if (buffer && !copy_from_user(tmpbuf, buffer, count))  {
 		tmpbuf[count] = '\0';
-		sscanf(tmpbuf, "%d", &skb_mark);
+		int bit;
+		if (kstrtoint(tmpbuf, 10, &bit) || bit < 0 || bit >= 32)
+			return -EINVAL;
+		WRITE_ONCE(skb_mark, bit);
 		//printk("\n%s:%d skb_mark=%d\n",__FUNCTION__,__LINE__,skb_mark);
 		return count;
 	}
@@ -854,6 +862,8 @@ static int dnstrap_controller_info_write(struct file *file, const char *buffer,
 {
 	char tmpbuf[80];
 
+	if (count >= sizeof(tmpbuf))
+		return -E2BIG;
 	if (count < 2)
 		return -EFAULT;
 

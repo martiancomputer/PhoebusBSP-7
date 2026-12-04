@@ -48,6 +48,8 @@ struct tftp_session {
     uint64_t next_block; /* next logical block to produce */
     uint64_t last_acked; /* highest cumulatively acknowledged block */
     uint64_t last_sent;  /* highest block sent */
+    uint64_t pending_rrq_block;
+    uint64_t retransmit_next;
 
     /* WRQ receive state */
     uint64_t recv_frontier; /* highest in-order flushed block */
@@ -71,6 +73,7 @@ struct tftp_session {
 
     uint32_t retries;
     uint32_t total_retrans;
+    uint32_t send_deferrals;
     uint64_t deadline_ms;
     uint64_t started_ms;
     uint32_t err5_sent;
@@ -162,8 +165,8 @@ static void log_session_end(tftp_server_t *srv, tftp_session_t *s,
     tftp_format_client(&s->client, jclient, sizeof(jclient));
 
     if (strcmp(status, "DONE") == 0) {
-        tftp_log_summary("DONE   %s  %s  %.1fs  %s  retries=%u", jclient, sz,
-                         (double)dur / 1000.0, rate, s->total_retrans);
+        tftp_log_summary("DONE   %s  %s  %.1fs  %s  retries=%u deferrals=%u", jclient, sz,
+                         (double)dur / 1000.0, rate, s->total_retrans, s->send_deferrals);
         tftp_log_json("done", jclient, s->filename, direction_str(s),
                       (jdetail[0] != '\0') ? jdetail : NULL, 1, bytes, 1,
                       s->total_retrans, 1, dur, 1,
@@ -183,6 +186,8 @@ static void log_session_end(tftp_server_t *srv, tftp_session_t *s,
 static void session_free_resources(tftp_session_t *s)
 {
     if (s->w_active) {
+        /* w owns the upload descriptor; file is only its I/O alias. */
+        s->file = TFTP_INVALID_FILE;
         fs_discard(&s->w); /* removes temp file; idempotent */
         s->w_active = 0;
     }
@@ -217,9 +222,12 @@ static void reap_sessions(tftp_server_t *srv)
             s->state == TFTP_SESSION_FAILED) {
             session_free_resources(s);
             free(s);
-            srv->sessions[i] = srv->sessions[srv->n_sessions - 1u];
-            srv->sessions[i]->slot = i;
             srv->n_sessions--;
+            if (i < srv->n_sessions) {
+                srv->sessions[i] = srv->sessions[srv->n_sessions];
+                srv->sessions[i]->slot = i;
+            }
+            srv->sessions[srv->n_sessions] = NULL;
             continue;
         }
         i++;
@@ -269,8 +277,9 @@ static void send_from_tx(tftp_server_t *srv, tftp_session_t *s, size_t len)
         return;
     }
     if (r == 0) {
+        s->send_deferrals++;
         s->pending_tx = (uint32_t)len;
-        s->deadline_ms = now_ms() + 20u; /* retry soon */
+        s->deadline_ms = now_ms() + 1u; /* retry soon */
         return;
     }
     /* permanent send failure (client went away and ICMP said so) */
@@ -393,7 +402,8 @@ static void rrq_send_burst(tftp_server_t *srv, tftp_session_t *s)
             return;
         }
         if (s->pending_tx != 0u) {
-            return; /* congestion: resume the burst on the next tick */
+            s->pending_rrq_block = b;
+            return; /* Commit sent accounting only after the socket accepts it. */
         }
         s->next_block = b + 1u;
         s->last_sent = b;
@@ -409,7 +419,8 @@ static void rrq_retransmit(tftp_server_t *srv, tftp_session_t *s)
     uint64_t b;
     /* RFC 7440: retransmit the window starting after the last valid
      * cumulatively acknowledged block */
-    for (b = s->last_acked + 1u; b <= s->last_sent; b++) {
+    for (b = s->retransmit_next ? s->retransmit_next : s->last_acked + 1u;
+         b <= s->last_sent; b++) {
         uint16_t wire = tftp_wire_block(b);
         int64_t plen;
         if (s->ring != NULL) {
@@ -429,10 +440,14 @@ static void rrq_retransmit(tftp_server_t *srv, tftp_session_t *s)
         }
         stage_data_header(s, wire);
         send_from_tx(srv, s, (size_t)plen + 4u);
-        if (s->state == TFTP_SESSION_FAILED || s->pending_tx != 0u) {
+        if (s->pending_tx != 0u) {
+            s->retransmit_next = b + 1u;
             return;
         }
+        if (s->state == TFTP_SESSION_FAILED)
+            return;
     }
+    s->retransmit_next = 0;
     s->total_retrans++;
     tftp_log_verbose("RETRY   %s  %s  retransmit from block %llu",
                     s->clientstr, s->filename,
@@ -558,6 +573,9 @@ static void wrq_finish(tftp_server_t *srv, tftp_session_t *s)
         return;
     }
     st = fs_publish(&s->w, s->filename);
+    /* publish can close the descriptor even when publication fails. Never
+     * let a lingering session later close a reused descriptor. */
+    s->file = s->w.file;
     if (st == FS_EXISTS) {
         session_fail(srv, s, "destination already exists");
         return;
@@ -598,7 +616,8 @@ static void wrq_store_and_advance(tftp_server_t *srv, tftp_session_t *s,
     s->slot_used[slot] = 1u;
     if (b == s->recv_frontier + 1u) {
         int rc;
-        s->recv_frontier = b;
+        /* Only the flush advances the acknowledged frontier. Advancing here
+         * skips this slot and deadlocks a one-block receive window. */
         rc = wrq_flush_contiguous(srv, s);
         if (rc < 0) {
             return;
@@ -695,10 +714,18 @@ static void session_on_ack(tftp_server_t *srv, tftp_session_t *s,
         if ((uint64_t)delta <= outstanding) {
             s->last_acked += (uint64_t)delta;
             s->retries = 0u;
-            s->deadline_ms = now_ms() + s->timeout_ms;
+            if (!s->pending_tx)
+                s->deadline_ms = now_ms() + s->timeout_ms;
             if (s->last_acked >= s->total_blocks) {
                 session_done(srv, s);
                 return;
+            }
+            if (s->pending_tx != 0u)
+                return;
+            if (s->last_acked < s->last_sent) {
+                rrq_retransmit(srv, s);
+                if (s->state == TFTP_SESSION_FAILED || s->pending_tx != 0u)
+                    return;
             }
             s->state = TFTP_SESSION_SEND_WINDOW;
             rrq_send_burst(srv, s);
@@ -794,7 +821,6 @@ static void session_on_packet(tftp_server_t *srv, tftp_session_t *s,
         if (tftp_parse_ack(buf, len, &block) != 0) {
             return;
         }
-        s->deadline_ms = now_ms() + s->timeout_ms;
         session_on_ack(srv, s, block);
         return;
     }
@@ -833,7 +859,21 @@ static void session_tick(tftp_server_t *srv, tftp_session_t *s)
         s->pending_tx = 0u;
         send_from_tx(srv, s, len);
         if (s->state != TFTP_SESSION_FAILED && s->pending_tx != 0u) {
-            s->deadline_ms = now_ms() + 20u;
+            s->deadline_ms = now_ms() + 1u;
+        }
+        if (s->state == TFTP_SESSION_FAILED || s->pending_tx != 0u)
+            return;
+        if (s->retransmit_next) {
+            rrq_retransmit(srv, s);
+            if (s->state == TFTP_SESSION_FAILED || s->pending_tx != 0u)
+                return;
+            s->state = TFTP_SESSION_SEND_WINDOW;
+            rrq_send_burst(srv, s);
+        } else if (s->pending_rrq_block) {
+            s->last_sent = s->pending_rrq_block;
+            s->next_block = s->pending_rrq_block + 1u;
+            s->pending_rrq_block = 0;
+            rrq_send_burst(srv, s);
         }
         return;
     }
@@ -1276,12 +1316,7 @@ alloc_fail:
 socket_fail:
     refuse_request(srv, from, FS_IO);
     tftp_log_error("cannot set up transfer socket for %s", s->clientstr);
-    if (platform_file_valid(s->file)) {
-        platform_file_close(s->file);
-    }
-    if (s->w_active) {
-        fs_discard(&s->w);
-    }
+    session_free_resources(s);
     free(s);
     return -1;
 }
@@ -1373,7 +1408,9 @@ static void drain_session_socket(tftp_server_t *srv, tftp_session_t *s)
 {
     uint32_t drained = 0;
     while (drained < TFTP_MAX_DRAIN) {
-        uint8_t buf[TFTP_MAX_REQUEST_PACKET];
+        /* DATA is larger than a request. One extra payload byte also makes
+         * a truncated oversized datagram fail the negotiated-size check. */
+        uint8_t buf[TFTP_MAX_BLKSIZE_WIRE + 5u];
         struct sockaddr_storage from;
         tftp_socklen_t fromlen = (tftp_socklen_t)sizeof(from);
         int nread;

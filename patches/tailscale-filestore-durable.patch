@@ -1,0 +1,44 @@
+diff --git a/ipn/store/stores.go b/ipn/store/stores.go
+index 31a05532299536cd9e78692e7a515d46af58fe66..ea147eee7fd330b148ca3c566d7bfbf2be86d897 100644
+--- a/ipn/store/stores.go
++++ b/ipn/store/stores.go
+@@ -214,16 +214,35 @@ func (s *FileStore) WriteState(id ipn.StateKey, bs []byte) error {
+ 	if bytes.Equal(s.cache[id], bs) {
+ 		return nil
+ 	}
++	next := maps.Clone(s.cache)
+ 	if bs == nil {
+-		delete(s.cache, id)
++		delete(next, id)
+ 	} else {
+-		s.cache[id] = bytes.Clone(bs)
++		next[id] = bytes.Clone(bs)
+ 	}
+-	bs, err := json.MarshalIndent(s.cache, "", "  ")
++	bs, err := json.MarshalIndent(next, "", "  ")
+ 	if err != nil {
+ 		return err
+ 	}
+-	return atomicfile.WriteFile(s.path, bs, 0600)
++	if err := atomicfile.WriteFile(s.path, bs, 0600); err != nil {
++		return err
++	}
++	if runtime.GOOS != "windows" {
++		dir, err := os.Open(filepath.Dir(s.path))
++		if err != nil {
++			return err
++		}
++		syncErr := dir.Sync()
++		closeErr := dir.Close()
++		if syncErr != nil {
++			return syncErr
++		}
++		if closeErr != nil {
++			return closeErr
++		}
++	}
++	s.cache = next
++	return nil
+ }
+ 
+ func (s *FileStore) All() iter.Seq2[ipn.StateKey, []byte] {

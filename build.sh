@@ -1,5 +1,5 @@
 #!/bin/sh
-# PhoebusBSP-7 — build a bootable mainline Linux 7.4-rc3 for RTL9607C/Cv2.
+# PhoebusBSP-7 — build a bootable mainline Linux 7.4-rc5 for RTL9607C/Cv2.
 #
 # Reconstructs the ported kernel tree from three ingredients:
 #   1. pristine upstream linux-${KVER} (downloaded)
@@ -10,9 +10,12 @@
 # Usage: ./build.sh              # full build -> images/
 #        KVER=<version> ./build.sh # another release needs matching overlay review
 set -e
+export PERSISTENT_CONFIG="${PERSISTENT_CONFIG:-1}"
+NAND_LAYOUT=${NAND_LAYOUT:-single}
+case "$NAND_LAYOUT" in slot1|single) ;; *) echo 'NAND_LAYOUT must be slot1 or single' >&2; exit 1 ;; esac
 
 BSP=$(cd "$(dirname "$0")" && pwd)
-KVER="${KVER:-7.4-rc3}"
+KVER="${KVER:-7.4-rc5}"
 KMAJ="${KVER%%.*}"                   # 7 -> cdn.kernel.org/pub/linux/kernel/v7.x
 SDK="$BSP/sdk"                       # Phoebus-SDK submodule
 WORK="$BSP/build"
@@ -96,8 +99,18 @@ if [ "$KVER" = 7.4-rc3 ]; then
         exit 1
     }
 fi
+if [ "$KVER" = 7.4-rc5 ]; then
+    EXPECTED_COMMIT=fe6ff8d5d675c01793b9f051d16055dd4aa75244
+    test "$(git -C "$PRISTINE" rev-parse HEAD)" = "$EXPECTED_COMMIT" || {
+        echo 'ERROR: Linux 7.4-rc5 cache does not match the reviewed release tag' >&2
+        exit 1
+    }
+fi
 rm -rf "$K"
 cp -a --reflink=auto "$PRISTINE" "$K"
+
+# Catch upstream header additions before userspace and full kernel compilation.
+python3 "$BSP/tools/check-overlay-headers.py" "$PRISTINE" "$BSP/overlay"
 
 # --- 3. graft pristine vendor SoC code (must match the baseline the overlay was cut against) ---
 cp -a "$SDK/vendor/realtek-net/."                                "$K/drivers/net/ethernet/realtek/"
@@ -126,6 +139,11 @@ cp -a "$SDK/vendor/include/dt-bindings/soc/9607xc_irqs.h"        "$K/include/dt-
 # (overlay/ holds the exact ported sources — robust against the CRLF/fuzz that a
 #  unified-diff patch trips on; docs/port-vs-upstream-*.diff is the human changelog)
 cp -a "$BSP/overlay/." "$K/"
+python3 "$BSP/tools/prepare-kbuild.py" "$K"
+test "$(make -s -C "$K" kernelversion)" = "$EXPECTED_KVER" || {
+    echo 'ERROR: BSP integration changed the requested kernel release' >&2
+    exit 1
+}
 if [ -z "${RADIO_CALIBRATION_JSON:-}" ] && [ -f "$SDK/secrets/radio-calibration.json" ]; then
     RADIO_CALIBRATION_JSON="$SDK/secrets/radio-calibration.json"
 fi
@@ -133,7 +151,13 @@ python3 "$BSP/tools/embed-radio-calibration.py" "$K" ${RADIO_CALIBRATION_JSON:+"
 patch -d "$K" -p1 < "$BSP/patches/proc-entry-inode-id.patch"
 
 # --- 5. rootfs (BEFORE the kernel: the initramfs is baked in during the kernel build) ---
-"$SDK/rootfs/build-rootfs.sh" "$WORK/rootfs-tree"
+if [ -z "$SKIP_USERSPACE" ]; then
+    "$SDK/rootfs/build-rootfs.sh" "$WORK/rootfs-tree"
+else
+    # A kernel-only iteration must retain the complete previous userspace.
+    # Rebuilding just BusyBox here used to erase management/network programs.
+    python3 "$SDK/rootfs/validate-rootfs.py" "$WORK/rootfs-tree"
+fi
 
 # --- 5b. BSP-7 network userspace -------------------------------------------
 # The SDK builds the shared BusyBox/s6 rootfs and now installs its tracked /usr
@@ -146,8 +170,31 @@ if [ -z "$SKIP_USERSPACE" ]; then
 	"$BSP/tools/build-userspace.sh" "$WORK/rootfs-tree"
 fi
 
+# Firmware is paired with this source snapshot, even for incremental userspace builds.
+python3 "$BSP/tools/build-bsp-firmware.py" --vendor "$SDK/vendor/realtek-wireless" \
+    --output "$WORK/rootfs-tree/lib/firmware"
+
+if [ "$NAND_LAYOUT" = single ]; then
+    [ -n "${RADIO_CALIBRATION_JSON:-}" ] && [ -s "$RADIO_CALIBRATION_JSON" ] || {
+        echo 'Single-layout migration requires the verified private board calibration input' >&2
+        exit 1
+    }
+    python3 "$BSP/tools/nand-layout/provision-identity.py" "$WORK/rootfs-tree" "$RADIO_CALIBRATION_JSON"
+    printf 'system\n' > "$WORK/rootfs-tree/etc/nand-data-partition"
+else
+    printf 'ubi_device_1\n' > "$WORK/rootfs-tree/etc/nand-data-partition"
+fi
+
 # --- 6. configure + build ---
 cp "$BSP/configs/rtl9607c.config" "$K/.config"
+if [ "$NAND_LAYOUT" = single ]; then
+    "$K/scripts/config" --file "$K/.config" -e RTL9607C_SINGLE_UBI_LAYOUT
+else
+    "$K/scripts/config" --file "$K/.config" -d RTL9607C_SINGLE_UBI_LAYOUT
+fi
+if [ "${CPUFREQ_SCAFFOLD:-0}" = 1 ]; then
+    (cd "$K" && scripts/kconfig/merge_config.sh -m .config "$BSP/configs/cpufreq.config")
+fi
 # Point the built-in initramfs at the rootfs we just built. This overrides any
 # CONFIG_INITRAMFS_SOURCE value in the committed config (which must NOT carry a
 # machine-specific absolute path — that was a portability bug). Keep this
@@ -164,6 +211,7 @@ make -C "$K" -j"$JOBS" "uImage.$BOOT_COMPRESSION"
 make -C "$K" -j"$JOBS" \
 	drivers/net/ethernet/realtek/rtl86900/FleetConntrackDriver/rtk_fc.ko
 KREL=$(make -s -C "$K" kernelrelease)
+printf '%s\n' "$KREL" > "$WORK/rootfs-tree/etc/kernel-release"
 FC_KO=$(find "$K/drivers/net/ethernet/realtek/rtl86900/FleetConntrackDriver" \
 	-name rtk_fc.ko -print -quit)
 [ -n "$FC_KO" ] || { echo "ERROR: CONFIG_RTK_L34_FC_KERNEL_MODULE did not produce rtk_fc.ko" >&2; exit 1; }
@@ -202,6 +250,8 @@ make -C "$K" -j"$JOBS" "uImage.$BOOT_COMPRESSION"
 # --- 7. package ---
 # (initramfs is baked in via CONFIG_INITRAMFS_SOURCE; for a separate squashfs+vm.img
 #  use the SDK image tools — see README)
+python3 "$BSP/tools/check-kernel-image.py" "$K/arch/mips/boot/uImage.$BOOT_COMPRESSION" \
+    --release "$KREL"
 mkdir -p "$BSP/images"
 cp "$K/arch/mips/boot/uImage.$BOOT_COMPRESSION" "$BSP/images/$IMAGE_NAME.next"
 mv "$BSP/images/$IMAGE_NAME.next" "$BSP/images/$IMAGE_NAME"

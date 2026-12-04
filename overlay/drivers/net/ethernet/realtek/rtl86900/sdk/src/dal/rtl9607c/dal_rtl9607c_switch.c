@@ -6180,8 +6180,8 @@ static int phy_recovery_thread(void *data)
     while(!kthread_should_stop())
     {
         /* It is NOT possible to wake up earlier */
-        set_current_state(TASK_UNINTERRUPTIBLE);
-        schedule_timeout(10 * HZ / 100); /* Wake up every 100 ms*/
+        /* Periodic maintenance is idle, not blocked I/O load. */
+        schedule_timeout_idle(10 * HZ / 100); /* Wake up every 100 ms*/
 
 		if(stopRecovery)
 		{

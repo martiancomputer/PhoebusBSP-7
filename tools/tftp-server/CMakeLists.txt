@@ -57,7 +57,7 @@ target_link_libraries(tftp-server PRIVATE tftp_core)
 # Set both the generic directory and every per-config variant so multi-config
 # generators (Visual Studio, Ninja multi-config) do not push it into
 # Debug/ Release/ subdirectories.
-set(TFTP_RUNTIME_DIR ${CMAKE_CURRENT_SOURCE_DIR})
+set(TFTP_RUNTIME_DIR ${CMAKE_CURRENT_SOURCE_DIR} CACHE PATH "Server binary output directory")
 set_target_properties(tftp-server PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY ${TFTP_RUNTIME_DIR}
   RUNTIME_OUTPUT_DIRECTORY_DEBUG ${TFTP_RUNTIME_DIR}

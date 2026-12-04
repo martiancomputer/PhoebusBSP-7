@@ -1,0 +1,117 @@
+diff --git a/ipn/localapi/localapi.go b/ipn/localapi/localapi.go
+index cf463f634bb4a783b82de2f7d256c46e4eae55cd..dc074d3631168db7e40238dbfe13968355819ef0 100644
+--- a/ipn/localapi/localapi.go
++++ b/ipn/localapi/localapi.go
+@@ -85,6 +85,7 @@
+ 	"peer-by-id":           (*Handler).servePeerByID,
+ 	"ping":                 (*Handler).servePing,
+ 	"prefs":                (*Handler).servePrefs,
++	"network-change":       (*Handler).serveNetworkChange,
+ 	"reload-config":        (*Handler).reloadConfig,
+ 	"reset-auth":           (*Handler).serveResetAuth,
+ 	"services":             (*Handler).serveServices,
+@@ -1950,3 +1951,18 @@ func (h *Handler) serveGetAppcRouteInfo(w http.ResponseWriter, r *http.Request)
+ 	w.Header().Set("Content-Type", "application/json")
+ 	json.NewEncoder(w).Encode(res)
+ }
++
++// serveNetworkChange lets a privileged router supervisor publish completion of
++// its confirmed-policy replay without changing saved Tailscale preferences.
++func (h *Handler) serveNetworkChange(w http.ResponseWriter, r *http.Request) {
++	if r.Method != "POST" {
++		http.Error(w, "POST required", http.StatusMethodNotAllowed)
++		return
++	}
++	if !h.PermitWrite {
++		http.Error(w, "permission denied", http.StatusForbidden)
++		return
++	}
++	h.b.NetMon().InjectEvent()
++	w.WriteHeader(http.StatusNoContent)
++}
+diff --git a/net/netmon/netmon.go b/net/netmon/netmon.go
+index 232ddb41c3a2223c0c3bf99390f5b29a1dc6431a..df4aa43954237269d7264750645d4a32f04ae1c0 100644
+--- a/net/netmon/netmon.go
++++ b/net/netmon/netmon.go
+@@ -274,6 +274,12 @@ func (cd *ChangeDelta) isInterestingInterfaceChange() bool {
+ 		return true
+ 	}
+ 
++	// The selected physical uplink's carrier matters even when LAN/PPP addresses
++	// and the default route are unchanged. Generic hosts retain upstream policy.
++	if requiredWANInterface() != "" && cd.old.AnyInterfaceUp() != cd.new.AnyInterfaceUp() {
++		return true
++	}
++
+ 	// Compare interfaces in both directions.  Old to new and new to old.
+ 	tsIfName, ifNameErr := TailscaleInterfaceName()
+ 
+diff --git a/net/netmon/state.go b/net/netmon/state.go
+index c5e356c72c0269e1cd73f45b0373c50c1831b053..85b791ce273fcfcc9e75b37a4b5f05b3ccb806db 100644
+--- a/net/netmon/state.go
++++ b/net/netmon/state.go
+@@ -9,6 +9,7 @@
+ 	"net"
+ 	"net/http"
+ 	"net/netip"
++	"os"
+ 	"runtime"
+ 	"slices"
+ 	"sort"
+@@ -258,6 +259,10 @@ func (ifaces InterfaceList) ForeachInterface(fn func(Interface, []netip.Prefix))
+ // routing table, and other network configuration.
+ // For now it's pretty basic.
+ type State struct {
++	// WANBootBlocked keeps control offline until confirmed routing is restored.
++	WANBootBlocked bool
++	WANCarrierUp   bool
++
+ 	// InterfaceIPs maps from an interface name to the IP addresses
+ 	// configured on that interface. Each address is represented as an
+ 	// IPPrefix, where the IP is the interface IP address and Bits is
+@@ -379,7 +384,7 @@ func (s *State) Equal(s2 *State) bool {
+ 	if s == nil || s2 == nil {
+ 		return false
+ 	}
+-	if s.HaveV6 != s2.HaveV6 ||
++	if s.WANCarrierUp != s2.WANCarrierUp || s.WANBootBlocked != s2.WANBootBlocked || s.HaveV6 != s2.HaveV6 ||
+ 		s.HaveV4 != s2.HaveV4 ||
+ 		s.IsExpensive != s2.IsExpensive ||
+ 		s.DefaultRouteInterface != s2.DefaultRouteInterface ||
+@@ -531,7 +536,20 @@ func (s *State) InterfaceDiff(s2 *State) string {
+ func (s *State) HasPAC() bool { return s != nil && s.PAC != "" }
+ 
+ // AnyInterfaceUp reports whether any interface seems like it has Internet access.
++func requiredWANInterface() string { return envknob.String("TS_WAN_INTERFACE") }
++
+ func (s *State) AnyInterfaceUp() bool {
++	// A router may have healthy LAN addresses while its only uplink is unplugged.
++	// Keep the daemon and local API alive, but pause control and transport work.
++	if name := requiredWANInterface(); name != "" {
++		if s == nil || s.WANBootBlocked {
++			return false
++		}
++		wan, ok := s.Interface[name]
++		return ok && wan.Interface != nil &&
++			wan.Flags&net.FlagUp != 0 && s.WANCarrierUp &&
++			(s.HaveV4 || s.HaveV6)
++	}
+ 	if runtime.GOOS == "js" || runtime.GOOS == "tamago" {
+ 		return true
+ 	}
+@@ -593,6 +611,15 @@ func getState(optTSInterfaceName string) (*State, error) {
+ 		InterfaceIPs: make(map[string][]netip.Prefix),
+ 		Interface:    make(map[string]Interface),
+ 	}
++	if name := requiredWANInterface(); name != "" && len(name) < 16 &&
++		!strings.ContainsAny(name, "/\\\x00") {
++		data, err := os.ReadFile("/sys/class/net/" + name + "/carrier")
++		s.WANCarrierUp = err == nil && string(data) == "1\n"
++	}
++	if path := envknob.String("TS_WAN_BOOT_READY_FILE"); path != "" {
++		_, err := os.Stat(path)
++		s.WANBootBlocked = err != nil
++	}
+ 	if err := ForeachInterface(func(ni Interface, pfxs []netip.Prefix) {
+ 		isTSInterfaceName := optTSInterfaceName != "" && ni.Name == optTSInterfaceName
+ 		ifUp := ni.IsUp()

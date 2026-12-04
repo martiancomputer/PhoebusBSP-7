@@ -42,6 +42,9 @@ config RTK_SOC_RTL8198D
 	select MIPS_CPU_SCACHE
 
 config RTK_SOC_RTL9607C
+	select CPU_SUPPORTS_CPUFREQ
+	select MIPS_EXTERNAL_TIMER
+	select REALTEK_OTTO_TIMER
 	bool "Realtek RTL9607C SoC"
 	select ARCH_HAS_PHYS_TO_DMA
 	select CPU_SUPPORTS_32BIT_KERNEL
@@ -258,3 +261,12 @@ config HW_HAS_USB
 	bool
 
 source "arch/mips/rtl9607c/Kconfig.hook"
+
+config RTL9607C_SINGLE_UBI_LAYOUT
+	bool "Single 126 MiB UBI system partition"
+	depends on RTL9607C
+	default n
+	help
+	  Use a single system partition at [0x200000,0x8000000). The first
+	  2 MiB remain read-only and retain the bootloaders and environment.
+	  This requires an explicit migration and matching bootloader policy.

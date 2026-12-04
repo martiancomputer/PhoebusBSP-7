@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* RTL9607C stock-compatible SPI-NAND reader.
  * Register protocol and BCH layout follow AX10v3_GPL's luna_mtd_nand.
- * Deliberately no write-enable, program, erase, markbad or on-flash BBT.
+ * Program and erase are restricted to the selected physical system partition.
  * Physical offsets are preserved; this does NOT implement vendor skip-BBT.
  */
 #include <linux/bitops.h>
@@ -10,6 +10,7 @@
 #include <linux/io.h>
 #include <linux/iopoll.h>
 #include <linux/module.h>
+#include <linux/jiffies.h>
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/partitions.h>
 #include <linux/mutex.h>
@@ -50,15 +51,29 @@ struct phoebus_nand {
 	bool poisoned;
 };
 
+#ifdef CONFIG_RTL9607C_SINGLE_UBI_LAYOUT
+#define SYSTEM_START 0x200000ULL
+#define SYSTEM_END   0x8000000ULL
+#define SYSTEM_PARTITION "system"
+#else
+#define SYSTEM_START 0x3500000ULL
+#define SYSTEM_END   0x6800000ULL
+#define SYSTEM_PARTITION "ubi_device_1"
+#endif
+
 static const struct mtd_partition stock_parts[] = {
 	{ .name = "boot", .offset = 0, .size = SZ_1M, .mask_flags = MTD_WRITEABLE },
 	{ .name = "env", .offset = SZ_1M, .size = SZ_1M, .mask_flags = MTD_WRITEABLE },
+#ifdef CONFIG_RTL9607C_SINGLE_UBI_LAYOUT
+	{ .name = "system", .offset = SYSTEM_START, .size = SYSTEM_END - SYSTEM_START },
+#else
 	{ .name = "ubi_device", .offset = 0x200000, .size = 0x3300000, .mask_flags = MTD_WRITEABLE },
-	{ .name = "ubi_device_1", .offset = 0x3500000, .size = 0x3300000, .mask_flags = MTD_WRITEABLE },
+	{ .name = "ubi_device_1", .offset = 0x3500000, .size = 0x3300000 },
 	{ .name = "userconfig", .offset = 0x6800000, .size = SZ_8M, .mask_flags = MTD_WRITEABLE },
 	{ .name = "tp_data", .offset = 0x7000000, .size = SZ_8M, .mask_flags = MTD_WRITEABLE },
 	{ .name = "paniclog", .offset = 0x7800000, .size = SZ_4M, .mask_flags = MTD_WRITEABLE },
 	{ .name = "defaults", .offset = 0x7c00000, .size = SZ_4M, .mask_flags = MTD_WRITEABLE },
+#endif
 };
 
 /* The GPL driver uses native-endian volatile MMIO, not little-endian readl. */
@@ -317,12 +332,231 @@ static int nand_read_oob(struct mtd_info *mtd, loff_t from, struct mtd_oob_ops *
 	return ret < 0 ? ret : ecc_error ? -EBADMSG : max_bits;
 }
 
-static int nand_erase_denied(struct mtd_info *mtd, struct erase_info *instr)
+/* Physical controller guard also protects whole-chip MTD accesses. */
+static bool env_write_range(loff_t pos, u64 len, u32 alignment)
 {
-	/* MTD requires an erase callback for erase-capable media. This callback
-	 * satisfies registration without ever touching the controller.
-	 */
-	return -EROFS;
+ return alignment && pos >= SYSTEM_START && pos < SYSTEM_END && len &&
+        len <= SYSTEM_END - pos && !(pos % alignment) && !(len % alignment);
+}
+
+static int sn_command(struct phoebus_nand *n, u32 word, unsigned int bytes)
+{
+	int ret;
+
+	wr(n->sn, SN_CS, 0);
+	ret = sn_tx(n, word, bytes);
+	wr(n->sn, SN_CS, 1);
+	return ret;
+}
+
+static int sn_env_write_enable(struct phoebus_nand *n)
+{
+	u8 protection, status;
+	int ret;
+
+	if (n->poisoned)
+		return -EIO;
+	/* Do not unlock or change chip features, OTP, QE or on-die ECC. */
+	ret = sn_feature(n, 0xa0, &protection);
+	if (ret)
+		return ret;
+	if (protection)
+		return -EROFS;
+	ret = sn_command(n, 0x06000000, 1);
+	if (!ret)
+		ret = sn_feature(n, 0xc0, &status);
+	if (!ret && !(status & BIT(1)))
+		ret = -EACCES;
+	return ret;
+}
+
+static int sn_mutation_ready(struct phoebus_nand *n, u8 failure)
+{
+	unsigned long deadline = jiffies + msecs_to_jiffies(3000);
+	u8 status;
+	int ret;
+
+	do {
+		ret = sn_feature(n, 0xc0, &status);
+		if (ret)
+			return ret;
+		if (!(status & 1))
+			return status & failure ? -EIO : 0;
+		udelay(50);
+		cond_resched();
+	} while (time_before(jiffies, deadline));
+	n->poisoned = true;
+	return -ETIMEDOUT;
+}
+
+static int sn_env_good_block(struct phoebus_nand *n, u32 offset)
+{
+	u8 marker;
+	int ret = sn_load_page(n, (offset / BLOCK_BYTES) * 64);
+
+	if (!ret)
+		ret = sn_cache_read(n, PAGE_BYTES, &marker, 1);
+	return ret ? ret : marker == 0xff ? 0 : -EIO;
+}
+
+static int env_bch_encode(struct phoebus_nand *n)
+{
+	u8 *tag = n->buf + SCRATCH_OFF;
+	u32 status, cfg;
+	unsigned int sector;
+	int ret;
+
+	memset(n->buf + PAGE_BYTES, 0xff, OOB_BYTES);
+	for (sector = 0; sector < 4; sector++) {
+		memset(tag, 0xff, 16);
+		cfg = (rd(n->ecc, ECC_CFG) & ~GENMASK(29, 28)) | BIT(20);
+		wr(n->ecc, ECC_CFG, cfg);
+		wr(n->ecc, ECC_IRQ, BIT(0));
+		wr(n->ecc, ECC_TAG, n->dma + SCRATCH_OFF);
+		wr(n->ecc, ECC_DATA, n->dma + sector * 512);
+		wmb();
+		wr(n->ecc, ECC_TRIG, 1); /* GEN2 dmawren: encode into RAM only */
+		ret = read_poll_timeout(rd, status, !(status & 3), 1, 2000,
+					false, n->ecc, ECC_STATUS);
+		if (ret) {
+			n->poisoned = true;
+			return ret;
+		}
+		rmb();
+		memcpy(n->buf + PAGE_BYTES + 24 + sector * 10, tag + 6, 10);
+	}
+	return 0;
+}
+
+static int nand_slot_write_locked(struct mtd_info *mtd, loff_t to, size_t len,
+			  size_t *retlen, const u8 *data)
+{
+	struct phoebus_nand *n = mtd->priv;
+	u64 off, end = to + (u64)len;
+	int ret = 0;
+
+	*retlen = 0;
+	if (!env_write_range(to, len, PAGE_BYTES))
+		return -EROFS;
+	for (off = to - to % BLOCK_BYTES; off < end; off += BLOCK_BYTES) {
+		ret = sn_env_good_block(n, off);
+		if (ret)
+			return ret;
+	}
+	while (len) {
+		unsigned int i, chunk;
+		u32 page = to / PAGE_BYTES;
+
+		memcpy(n->buf, data, PAGE_BYTES);
+		ret = env_bch_encode(n);
+		if (ret)
+			break;
+		ret = sn_env_write_enable(n);
+		if (ret)
+			break;
+		wr(n->sn, SN_CS, 0);
+		ret = sn_tx(n, 0x02000000, 3); /* PROGRAM LOAD, column zero */
+		for (i = 0; !ret && i < PAGE_BYTES + OOB_BYTES; i += chunk) {
+			u32 word = 0;
+			chunk = min_t(unsigned int, 4, PAGE_BYTES + OOB_BYTES - i);
+			for (unsigned int j = 0; j < chunk; j++)
+				word |= (u32)n->buf[i + j] << (24 - 8 * j);
+			ret = sn_tx(n, word, chunk);
+		}
+		wr(n->sn, SN_CS, 1);
+		if (!ret)
+			ret = sn_command(n, 0x10000000 | page, 4);
+		if (!ret)
+			ret = sn_mutation_ready(n, BIT(3));
+		/* Clear WEL even after a failed load/execute; never leave it armed. */
+		if (!n->poisoned)
+			sn_command(n, 0x04000000, 1);
+		if (ret)
+			break;
+		to += PAGE_BYTES; data += PAGE_BYTES; len -= PAGE_BYTES;
+		*retlen += PAGE_BYTES;
+		cond_resched();
+	}
+	return ret;
+}
+
+static int nand_slot_erase_locked(struct mtd_info *mtd, struct erase_info *instr)
+{
+	struct phoebus_nand *n = mtd->priv;
+	u64 off;
+	int ret;
+
+	if (!env_write_range(instr->addr, instr->len, BLOCK_BYTES))
+		return -EROFS;
+	for (off = instr->addr; off < instr->addr + instr->len; off += BLOCK_BYTES) {
+		ret = sn_env_good_block(n, off);
+		if (ret)
+			return ret;
+	}
+	for (off = instr->addr; off < instr->addr + instr->len; off += BLOCK_BYTES) {
+		ret = sn_env_write_enable(n);
+		if (!ret)
+			ret = sn_command(n, 0xd8000000 | (off / PAGE_BYTES), 4);
+		if (!ret)
+			ret = sn_mutation_ready(n, BIT(2));
+		if (!n->poisoned)
+			sn_command(n, 0x04000000, 1);
+		if (ret)
+			return ret;
+	}
+	return 0;
+}
+static int nand_slot_write(struct mtd_info *mtd, loff_t to, size_t len,
+                           size_t *retlen, const u8 *data)
+{
+ struct phoebus_nand *n = mtd->priv;
+ int ret;
+ mutex_lock(&n->lock);
+ ret = nand_slot_write_locked(mtd, to, len, retlen, data);
+ mutex_unlock(&n->lock);
+ return ret;
+}
+static int nand_slot_erase(struct mtd_info *mtd, struct erase_info *instr)
+{
+ struct phoebus_nand *n = mtd->priv;
+ int ret;
+ mutex_lock(&n->lock);
+ ret = nand_slot_erase_locked(mtd, instr);
+ mutex_unlock(&n->lock);
+ return ret;
+}
+
+static int nand_slot_markbad(struct mtd_info *mtd, loff_t pos)
+{
+ struct phoebus_nand *n = mtd->priv;
+ u32 page = pos / PAGE_BYTES;
+ u8 marker;
+ int ret;
+ if (!env_write_range(pos, BLOCK_BYTES, BLOCK_BYTES))
+  return -EROFS;
+ mutex_lock(&n->lock);
+ ret = sn_env_write_enable(n);
+ if (!ret) {
+  wr(n->sn, SN_CS, 0);
+  ret = sn_tx(n, 0x02080000, 3); /* PROGRAM LOAD at first OOB byte */
+  if (!ret)
+   ret = sn_tx(n, 0, 1);
+  wr(n->sn, SN_CS, 1);
+ }
+ if (!ret)
+  ret = sn_command(n, 0x10000000 | page, 4);
+ if (!ret)
+  ret = sn_mutation_ready(n, BIT(3));
+ if (!n->poisoned)
+  sn_command(n, 0x04000000, 1);
+ if (!ret)
+  ret = sn_load_page(n, page);
+ if (!ret)
+  ret = sn_cache_read(n, PAGE_BYTES, &marker, 1);
+ if (!ret && marker != 0)
+  ret = -EIO;
+ mutex_unlock(&n->lock);
+ return ret;
 }
 
 static int nand_isbad(struct mtd_info *mtd, loff_t pos)
@@ -387,7 +621,7 @@ static ssize_t telemetry_show(struct device *dev, struct device_attribute *attr,
 	ssize_t len;
 
 	mutex_lock(&n->lock);
-	len = sysfs_emit(buf, "readonly=1 physical_offsets=1 skip_bbt=0 pages=%llu raw_pages=%llu bch_sectors=%llu corrected=%llu failed=%llu timeouts=%llu bad_queries=%llu marker_reads=%llu poisoned=%u last_page=%u last_ecc_page=%u last_ecc=%08x\n",
+	len = sysfs_emit(buf, "write_scope=%s physical_offsets=1 skip_bbt=0 pages=%llu raw_pages=%llu bch_sectors=%llu corrected=%llu failed=%llu timeouts=%llu bad_queries=%llu marker_reads=%llu poisoned=%u last_page=%u last_ecc_page=%u last_ecc=%08x\n", SYSTEM_PARTITION,
 			n->pages, n->raw_pages, n->bch_sectors, n->corrected, n->failed, n->timeouts,
 			n->bad_queries, n->marker_reads, n->poisoned, n->last_page,
 			n->last_ecc_page, n->last_ecc);
@@ -439,14 +673,14 @@ static int phoebus_nand_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	n->mtd = (struct mtd_info) {
 		.name = "spinand", .type = MTD_NANDFLASH,
-		.flags = MTD_CAP_NANDFLASH & ~MTD_WRITEABLE,
+		.flags = MTD_CAP_NANDFLASH,
 		.size = CHIP_BYTES, .erasesize = BLOCK_BYTES,
 		.writesize = PAGE_BYTES, .writebufsize = PAGE_BYTES,
 		.oobsize = OOB_BYTES, .oobavail = 20,
 		.ecc_strength = 6, .ecc_step_size = 512,
 		.bitflip_threshold = 4, .owner = THIS_MODULE, .priv = n,
-		._erase = nand_erase_denied, ._read_oob = nand_read_oob,
-		._block_isbad = nand_isbad,
+		._erase = nand_slot_erase, ._write = nand_slot_write, ._read_oob = nand_read_oob,
+		._block_isbad = nand_isbad, ._block_markbad = nand_slot_markbad,
 	};
 	n->mtd.dev.parent = n->dev;
 	mtd_set_ooblayout(&n->mtd, &oob_ops);

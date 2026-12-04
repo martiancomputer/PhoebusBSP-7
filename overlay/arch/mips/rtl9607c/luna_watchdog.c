@@ -85,8 +85,8 @@ static int luna_watchdog_thread (void *data)
 
 		//gettimeofday(&start,NULL);
 		/* No need to wake up earlier */
-		set_current_state(TASK_UNINTERRUPTIBLE);
-		schedule_timeout(kick_wdg_time * HZ);
+		/* Periodic maintenance is idle, not blocked I/O load. */
+		schedule_timeout_idle(kick_wdg_time * HZ);
 
 		if(watchdog_flag)
 			touch_wtd_count();
@@ -223,8 +223,8 @@ int watchdog_timeout_thread(void *data)
 	while(!kthread_should_stop()) {
 		//gettimeofday(&start,NULL);
 		/* No need to wake up earlier */
-		set_current_state(TASK_UNINTERRUPTIBLE);
-		schedule_timeout(kick_wdg_time * HZ);
+		/* Periodic maintenance is idle, not blocked I/O load. */
+		schedule_timeout_idle(kick_wdg_time * HZ);
 
 		if(watchdog_flag)	kick_rtk_watchdog();
 	}

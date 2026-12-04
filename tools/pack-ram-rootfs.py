@@ -21,9 +21,30 @@ if src == out or out in src.parents or src in out.parents:
     raise SystemExit('Source and output must be separate directories')
 if not (src/'init').is_file() or not args.rescue.is_file():
     raise SystemExit('Missing stage-two init or static rescue executable')
+# A packed image must contain modules for its kernel, not an older staging build.
+release_file = src / 'etc/kernel-release'
+if not release_file.is_file():
+    raise SystemExit('Missing kernel release identity; rebuild/install target modules')
+kernel_release = release_file.read_text().strip()
+if not kernel_release or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._+-' for c in kernel_release):
+    raise SystemExit('Invalid kernel release identity')
+module_tree = src / 'lib/modules' / kernel_release
+if not (module_tree / 'kernel/drivers/net/ethernet/realtek/rtk_fc.ko').is_file():
+    raise SystemExit('Missing flow-cache module for target kernel')
+for module in module_tree.rglob('*.ko'):
+    if b'vermagic=' + kernel_release.encode() + b' ' not in module.read_bytes():
+        raise SystemExit('Module release mismatch: ' + module.name)
+# A kernel-only iteration must never silently become a partial router image.
+subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] /
+                'sdk/rootfs/validate-rootfs.py'), str(src)], check=True)
 # Every packaging path, including incremental builds, verifies logging first.
 subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] /
                 'sdk/rootfs/provision-telemetry.py'), '--check', str(src)], check=True)
+# Reject stale, missing or corrupt firmware before replacing the prior staging tree.
+subprocess.run([sys.executable, str(Path(__file__).resolve().parent /
+                'build-bsp-firmware.py'), '--verify', '--vendor',
+                str(Path(__file__).resolve().parents[1] / 'sdk/vendor/realtek-wireless'),
+                '--output', str(src / 'lib/firmware')], check=True)
 if out.exists():
     # Only replace a staging directory created by this packager.
     if not (out/'.ram-rootfs-staging').is_file():
@@ -39,7 +60,24 @@ if programs.exists():
 programs.mkdir()
 (programs/'.program-staging').touch()
 for entry in src.iterdir():
-    if entry.name in ('bin','sbin','lib','usr'):
+    if entry.name == 'lib':
+        # Firmware is requested during kernel device initialization, before
+        # PID 1 mounts /system. Keep it in the early archive; only programs
+        # and shared libraries wait for the compressed filesystem.
+        def library_ignore(path, names):
+            if Path(path) == entry:
+                return {'firmware'}
+            if Path(path) == entry / 'modules':
+                return set(names) - {kernel_release}
+            return set()
+        shutil.copytree(entry, programs/'lib', symlinks=True, ignore=library_ignore)
+        (out/'lib').mkdir()
+        for child in entry.iterdir():
+            if child.name == 'firmware':
+                shutil.copytree(child, out/'lib/firmware', symlinks=True)
+            else:
+                (out/'lib'/child.name).symlink_to('../system/lib/'+child.name)
+    elif entry.name in ('bin','sbin','usr'):
         shutil.copytree(entry,programs/entry.name,symlinks=True)
         (out/entry.name).symlink_to('system/'+entry.name)
     elif entry.name == 'init':
@@ -81,7 +119,8 @@ rescue
 (out/'init').chmod(0o755)
 logical=sum(p.stat().st_size for p in programs.rglob('*') if p.is_file() and not p.is_symlink())
 packed=(out/'system.sqfs').stat().st_size+(out/'rescue/busybox').stat().st_size
-record={'program_bytes_uncompressed':logical,'program_bytes_compressed_and_rescue':packed,
+early_firmware=sum(p.stat().st_size for p in (out/'lib/firmware').rglob('*') if p.is_file() and not p.is_symlink())
+record={'program_bytes_uncompressed':logical,'early_firmware_bytes':early_firmware,'program_bytes_compressed_and_rescue':packed,
         'storage_reduction_bytes':logical-packed,
         'squashfs_sha256':hashlib.sha256((out/'system.sqfs').read_bytes()).hexdigest(),
         'runtime_ram_target_verified':False}

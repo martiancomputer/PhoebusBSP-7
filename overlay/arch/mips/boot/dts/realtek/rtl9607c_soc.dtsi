@@ -28,11 +28,39 @@
 		#address-cells = <1>;
 		#size-cells = <0>;
 
-		cpu@0 {
+		cpu0: cpu@0 {
 			compatible = "mti,interaptiv";
 			device_type = "cpu";
 			reg = <0>;
+			clocks = <&apro_soc_clk 0>;
+			operating-points-v2 = <&cpu_opp_table>;
+			#cooling-cells = <2>;
 		};
+		cpu1: cpu@1 {
+			compatible = "mti,interaptiv";
+			device_type = "cpu";
+			reg = <1>;
+			clocks = <&apro_soc_clk 0>;
+			operating-points-v2 = <&cpu_opp_table>;
+			#cooling-cells = <2>;
+		};
+		cpu2: cpu@2 {
+			compatible = "mti,interaptiv";
+			device_type = "cpu";
+			reg = <2>;
+			clocks = <&apro_soc_clk 0>;
+			operating-points-v2 = <&cpu_opp_table>;
+			#cooling-cells = <2>;
+		};
+		cpu3: cpu@3 {
+			compatible = "mti,interaptiv";
+			device_type = "cpu";
+			reg = <3>;
+			clocks = <&apro_soc_clk 0>;
+			operating-points-v2 = <&cpu_opp_table>;
+			#cooling-cells = <2>;
+		};
+
 	};
 
 	cpuintc: cpuintc@0 {
@@ -62,15 +90,23 @@
 		interrupts = <2>;
 	};
 
-	timer: timer@18003200 {
-              compatible = "rtk,ext";
-              reg = <0x18003200 0xa0>;
-              interrupt-parent = <&gic>;
-              interrupts = <GIC_SHARED GIC_EXT_TC0 IRQ_TYPE_LEVEL_HIGH>;
+
+	lx_timer: timer@18003200 {
+		compatible = "realtek,rtl9607c-timer", "realtek,otto-timer";
+		clocks = <&apro_soc_clk 1>;
+		reg = <0x18003200 0x10>, <0x18003210 0x10>,
+		      <0x18003220 0x10>, <0x18003230 0x10>, <0x18003280 0x10>;
+		interrupt-parent = <&gic>;
+		interrupts = <GIC_SHARED GIC_EXT_TC0 IRQ_TYPE_LEVEL_HIGH>,
+		             <GIC_SHARED GIC_EXT_TC1 IRQ_TYPE_LEVEL_HIGH>,
+		             <GIC_SHARED GIC_EXT_TC2 IRQ_TYPE_LEVEL_HIGH>,
+		             <GIC_SHARED GIC_EXT_TC3 IRQ_TYPE_LEVEL_HIGH>,
+		             <GIC_SHARED GIC_EXT_TC7 IRQ_TYPE_LEVEL_HIGH>;
 	};
 
 	soctimer {
 		compatible = "rtk,soc-timer";
+		status = "disabled";
 		clocks = <&apro_soc_clk 1>;
 		reg = <
 			0x18003280 0x10
