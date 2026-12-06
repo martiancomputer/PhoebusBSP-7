@@ -21,9 +21,10 @@ if [ ! -f "$work/target/Makefile" ]; then
  (cd "$work/target" && CC="${cross}gcc" CFLAGS='-Os -D_FILE_OFFSET_BITS=64 -D_TIME_BITS=64' \
   ../mtd-utils-2.3.0/configure --host=mips-buildroot-linux-gnu --without-tests --without-lsmtd --without-jffs --without-ubifs --without-selinux --without-crypto --without-zlib --without-lzo --without-zstd --without-xattr)
 fi
-make -C "$work/target" -j4 ubiformat mtdinfo
+make -C "$work/target" -j4 ubiformat mtdinfo ubinfo
 if [ -n "${1:-}" ]; then
  install -Dm0755 "$work/target/ubiformat" "$1/usr/sbin/ubiformat"
  install -Dm0755 "$work/target/mtdinfo" "$1/usr/sbin/mtdinfo"
- "${cross}strip" "$1/usr/sbin/ubiformat" "$1/usr/sbin/mtdinfo"
+ install -Dm0755 "$work/target/ubinfo" "$1/usr/sbin/ubinfo"
+ "${cross}strip" "$1/usr/sbin/ubiformat" "$1/usr/sbin/mtdinfo" "$1/usr/sbin/ubinfo"
 fi

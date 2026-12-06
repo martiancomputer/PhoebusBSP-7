@@ -157,8 +157,34 @@ static unsigned int fc_nf_prerouting_cache(const struct nf_hook_ops *ops,struct 
 	enum ip_conntrack_info ctinfo;
 	struct nf_conn *ct=nf_ct_get(skb, &ctinfo);
 
+	/* An unconfirmed conntrack belongs exclusively to the netfilter skb.
+	 * br_netfilter may need to confirm it before local multicast delivery;
+	 * an FC-private reference would violate that ownership even without a
+	 * clone. Retire any inherited invalid cache before the bridge sees it.
+	 */
+	if (skb->fcIngressData.ct &&
+	    (!nf_ct_is_confirmed(skb->fcIngressData.ct) ||
+	     nf_ct_is_dying(skb->fcIngressData.ct))) {
+		struct nf_conn *cached = skb->fcIngressData.ct;
+
+		skb->fcIngressData.ct = NULL;
+		skb->fcIngressData.doLearning = 0;
+		nf_conntrack_put(&cached->ct_general);
+	}
+
 	if(skb->fcIngressData.doLearning) 
 	{
+		/* Defer this packet, not the flow: confirmation/clash resolution
+		 * still runs normally. A later confirmed packet remains eligible
+		 * for HW/SW learning and for the tunnel ct fallback. Disabling
+		 * learning here also prevents "missing ct" from being interpreted
+		 * as a stateless flow after encapsulation clears skb->_nfct.
+		 */
+		if (ct && (!nf_ct_is_confirmed(ct) || nf_ct_is_dying(ct))) {
+			skb->fcIngressData.doLearning = 0;
+			return NF_ACCEPT;
+		}
+
 		//only stack Input dev In pre-routing
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4,4,0)
 		if(state && state->in)

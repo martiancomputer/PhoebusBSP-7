@@ -337,12 +337,26 @@ done
 # The SDK has this block but guards it on an unset $WT_SRC, so it never runs.
 say "wireless_tools (iwconfig/iwlist/iwpriv)"
 rm -rf "$WORK/wt"; cp -a "$WT_SRC" "$WORK/wt"
+patch --batch --forward --fuzz=0 -d "$WORK/wt" -p1 < "$BSP/patches/userspace/wireless-tools-argv-validation.patch"
 ( cd "$WORK/wt"
   make clean >/dev/null 2>&1 || true
   make CC="${CROSS_COMPILE}gcc" AR="${CROSS_COMPILE}ar" RANLIB="${CROSS_COMPILE}ranlib" \
-       LDFLAGS="-lm" -j"$(nproc)" >/dev/null 2>&1 || true )
+       LDFLAGS="-lm" -j"$(nproc)" ) >"$WORK/wireless-tools-build.log" 2>&1 || {
+    echo "ERROR: wireless tools build failed; inspect $WORK/wireless-tools-build.log" >&2
+    exit 1
+}
+# Validate every required tool before replacing any installed executable. A
+# failed build must not silently retain a stale binary from an older image.
 for b in iwconfig iwlist iwpriv iwgetid; do
-	[ -f "$WORK/wt/$b" ] && { cp "$WORK/wt/$b" "$OUT/sbin/$b"; ${CROSS_COMPILE}strip "$OUT/sbin/$b" 2>/dev/null || true; }
+    [ -x "$WORK/wt/$b" ] || { echo "ERROR: missing wireless tool $b" >&2; exit 1; }
+    "${CROSS_COMPILE}readelf" -h "$WORK/wt/$b" | grep -q 'Machine:.*MIPS' || {
+        echo "ERROR: wireless tool $b does not target MIPS" >&2
+        exit 1
+    }
+done
+for b in iwconfig iwlist iwpriv iwgetid; do
+    install -m0755 "$WORK/wt/$b" "$OUT/sbin/$b"
+    "${CROSS_COMPILE}strip" "$OUT/sbin/$b"
 done
 cp -a "$SYSROOT/lib/libm.so.6" "$OUT/lib/" 2>/dev/null || true
 

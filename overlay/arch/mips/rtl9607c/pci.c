@@ -269,7 +269,7 @@ static struct rtk_pci_controller pci1_controller = {
 #endif
 
 #define RETRY_COUNT 3
-static int rtk_pcie_reset(struct rtk_pci_controller *p)
+static int __init rtk_pcie_reset(struct rtk_pci_controller *p)
 {
 	u32 tmp;
 	int bits = (p->port) ? (1<<21) : (1<<24|1<<30);
@@ -411,7 +411,7 @@ int pcibios_plat_dev_init(struct pci_dev *dev)
  * what a DT "interrupts = <GIC_SHARED n IRQ_TYPE_LEVEL_HIGH>" would do, but the
  * PCIe controllers are registered from C rather than from a DT node.
  */
-static unsigned int rtk_pcie_map_gic_irq(unsigned int hwirq)
+static unsigned int __init rtk_pcie_map_gic_irq(unsigned int hwirq)
 {
 	struct device_node *np;
 	struct irq_fwspec fwspec;
@@ -497,10 +497,10 @@ static const struct pcie_para pcie1_phy_params_revC[] __initconst = {
 	{ 0xff, 0xffff}
 };
 
-static const struct pcie_para *pcie0_phy_params = pcie0_phy_params_revB;
-static const struct pcie_para *pcie1_phy_params = pcie1_phy_params_revB;
+static const struct pcie_para *pcie0_phy_params __initdata = pcie0_phy_params_revB;
+static const struct pcie_para *pcie1_phy_params __initdata = pcie1_phy_params_revB;
 
-static int __rtk_pci_controller_init(struct rtk_pci_controller *ctrl, const struct pcie_para *phy, const char *gpio_rst_name)
+static int __init __rtk_pci_controller_init(struct rtk_pci_controller *ctrl, const struct pcie_para *phy, const char *gpio_rst_name)
 {
 	struct device_node *node;
 	int ret;

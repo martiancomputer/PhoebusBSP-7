@@ -15,6 +15,8 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('source', type=Path)
 parser.add_argument('output', type=Path)
 parser.add_argument('rescue', type=Path)
+parser.add_argument('--kernel-config', type=Path,
+                    help='effective kernel .config; defaults to the adjacent linux-7.4-rc5 build')
 args = parser.parse_args()
 src, out = args.source.resolve(), args.output.resolve()
 if src == out or out in src.parents or src in out.parents:
@@ -34,6 +36,14 @@ if not (module_tree / 'kernel/drivers/net/ethernet/realtek/rtk_fc.ko').is_file()
 for module in module_tree.rglob('*.ko'):
     if b'vermagic=' + kernel_release.encode() + b' ' not in module.read_bytes():
         raise SystemExit('Module release mismatch: ' + module.name)
+# Preserve the last hardware-verified image's packaged feature surface.
+# Incremental/manual callers may select a different build explicitly.
+config = args.kernel_config or src.parent / 'linux-7.4-rc5/.config'
+if not config.is_file():
+    raise SystemExit('Missing effective kernel configuration; pass --kernel-config PATH after configuring the kernel')
+subprocess.run([sys.executable, str(Path(__file__).resolve().parent /
+                'check-feature-preservation.py'), '--rootfs', str(src),
+                '--config', str(config)], check=True)
 # A kernel-only iteration must never silently become a partial router image.
 subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] /
                 'sdk/rootfs/validate-rootfs.py'), str(src)], check=True)
@@ -45,6 +55,9 @@ subprocess.run([sys.executable, str(Path(__file__).resolve().parent /
                 'build-bsp-firmware.py'), '--verify', '--vendor',
                 str(Path(__file__).resolve().parents[1] / 'sdk/vendor/realtek-wireless'),
                 '--output', str(src / 'lib/firmware')], check=True)
+# Freeze defaults after all provisioning and validation, on every packaging path.
+subprocess.run([sys.executable, str(Path(__file__).with_name('prepare-config-defaults.py')),
+                str(src)], check=True)
 if out.exists():
     # Only replace a staging directory created by this packager.
     if not (out/'.ram-rootfs-staging').is_file():

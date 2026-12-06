@@ -1278,21 +1278,11 @@ _dal_rtl9607c_switch_phyPower_set(rtk_enable_t enable)
                  * idle -- zero in AND zero out -- with a device in the WAN jack,
                  * so nothing is attached to them on this board. */
 
-                /* Autoneg needs seconds, not milliseconds. An earlier 200ms
-                 * settle read link=down every time and sent this whole effort
-                 * chasing faults that were not there. */
-                osal_time_mdelay(3000);
-
-                printk("PHOEBUS-DIAG: ==== boot dump ====\n");
-                phoebus_dump_extphy();
-                phoebus_dump_port(PHOEBUS_WAN_PORT);
-                /* Control: port 1 is LAN jack eth0.3. It has to be a port with
-                 * a cable in it, or its zeroes prove nothing. The first version
-                 * of this dump used port 3 -- a jack with nothing plugged in --
-                 * so the "control" read all zeros exactly like the failure it
-                 * was supposed to distinguish from. */
-                phoebus_dump_port(1);
-                printk("PHOEBUS-DIAG: ==== boot dump end ====\n");
+                /* Link negotiation is asynchronous. The WAN poller below
+                 * observes completion; no synchronous diagnostic settle is
+                 * needed here. The existing on-demand "diag" command retains
+                 * the PHY/port dumps without delaying either SDK init path.
+                 */
             }
         }
     }

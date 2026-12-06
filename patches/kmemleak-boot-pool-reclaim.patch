@@ -1,0 +1,98 @@
+--- a/mm/kmemleak.c
++++ b/mm/kmemleak.c
+@@ -200,7 +200,15 @@
+ /* the list of gray-colored objects (see color_gray comment below) */
+ static LIST_HEAD(gray_list);
+ /* memory pool allocation */
+-static struct kmemleak_object mem_pool[CONFIG_DEBUG_KMEMLEAK_MEM_POOL_SIZE];
++/* Keep independently reclaimable pages: no unrelated BSS may share them. */
++static union {
++	struct kmemleak_object objects[CONFIG_DEBUG_KMEMLEAK_MEM_POOL_SIZE];
++	u8 pages[PAGE_ALIGN(sizeof(struct kmemleak_object) *
++			   CONFIG_DEBUG_KMEMLEAK_MEM_POOL_SIZE)];
++} mem_pool_storage __aligned(PAGE_SIZE);
++#define mem_pool mem_pool_storage.objects
++/* Latched before interrupts/SMP, only if the object caches were never created. */
++static bool kmemleak_boot_pool_disabled;
+ static int mem_pool_free_count = ARRAY_SIZE(mem_pool);
+ static LIST_HEAD(mem_pool_free_list);
+ /* search tree for object boundaries */
+@@ -2491,6 +2499,43 @@
+ }
+ 
+ /*
++ * Only a boot-disabled detector may release the static fallback pool. The
++ * decision is latched in kmemleak_init(), before interrupts and SMP start.
++ * No object_cache has ever existed on this path: put_object() therefore
++ * invokes free_object_rcu() synchronously, rather than queuing callbacks.
++ * Runtime disable after a working detector keeps its fallback pool intact.
++ * Caller holds scan_mutex, excluding debugfs readers and "clear" cleanup.
++ */
++static void kmemleak_reclaim_boot_pool(void)
++{
++	unsigned long available;
++
++	if (!kmemleak_boot_pool_disabled)
++		return;
++	if (WARN_ON_ONCE(!kmemleak_error || kmemleak_enabled ||
++			 kmemleak_free_enabled || object_cache || scan_area_cache ||
++			 !list_empty(&object_list) || !list_empty(&gray_list) ||
++			 !RB_EMPTY_ROOT(&object_tree_root) ||
++			 !RB_EMPTY_ROOT(&object_phys_tree_root) ||
++			 !RB_EMPTY_ROOT(&object_percpu_tree_root)))
++		return;
++
++	/* Defensive drain as well as the synchronous early-object invariant. */
++	rcu_barrier();
++	available = mem_pool_free_count + list_count_nodes(&mem_pool_free_list);
++	/* Outstanding references must retain the pool, never free beneath them. */
++	if (WARN_ON_ONCE(available != ARRAY_SIZE(mem_pool)))
++		return;
++
++	kmemleak_boot_pool_disabled = false;
++	mem_pool_free_count = 0;
++	INIT_LIST_HEAD(&mem_pool_free_list);
++	free_reserved_area(&mem_pool_storage,
++			   (u8 *)&mem_pool_storage + sizeof(mem_pool_storage),
++			   -1, "unused kmemleak boot pool");
++}
++
++/*
+  * Stop the memory scanning thread and free the kmemleak internal objects if
+  * no previous scan thread (otherwise, kmemleak may still have some useful
+  * information on memory leaks).
+@@ -2509,7 +2554,12 @@
+ 	kmemleak_free_enabled = 0;
+ 	mutex_unlock(&scan_mutex);
+ 
+-	if (!kmemleak_found_leaks)
++	if (kmemleak_boot_pool_disabled) {
++		mutex_lock(&scan_mutex);
++		__kmemleak_do_cleanup();
++		kmemleak_reclaim_boot_pool();
++		mutex_unlock(&scan_mutex);
++	} else if (!kmemleak_found_leaks)
+ 		__kmemleak_do_cleanup();
+ 	else
+ 		pr_info("Kmemleak disabled without freeing internal data. Reclaim the memory with \"echo clear > /sys/kernel/debug/kmemleak\".\n");
+@@ -2564,14 +2614,16 @@
+ void __init kmemleak_init(void)
+ {
+ #ifdef CONFIG_DEBUG_KMEMLEAK_DEFAULT_OFF
+-	if (!kmemleak_skip_disable) {
++	if (!kmemleak_skip_disable)
+ 		kmemleak_disable();
+-		return;
+-	}
+ #endif
+ 
+-	if (kmemleak_error)
++	if (kmemleak_error) {
++		/* Both tracing gates are closed before interrupts/SMP can race. */
++		kmemleak_boot_pool_disabled = !object_cache && !scan_area_cache &&
++			!kmemleak_enabled && !kmemleak_free_enabled;
+ 		return;
++	}
+ 
+ 	jiffies_min_age = msecs_to_jiffies(MSECS_MIN_AGE);
+ 	jiffies_scan_wait = secs_to_jiffies(SECS_SCAN_WAIT);

@@ -6618,6 +6618,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE0
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F)
+extern __typeof__(array_mp_8192f_txpwr_lmt) array_mp_8192f_txpwr_lmt_type0
+    __attribute__((alias("array_mp_8192f_txpwr_lmt")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type0[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "36",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -6873,6 +6879,7 @@ const char *array_mp_8192f_txpwr_lmt_type0[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type0(struct dm_struct *dm)
@@ -6937,6 +6944,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type0(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE1
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F)
+extern __typeof__(array_mp_8192f_txpwr_lmt) array_mp_8192f_txpwr_lmt_type1
+    __attribute__((alias("array_mp_8192f_txpwr_lmt")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type1[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "36",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -7191,6 +7204,7 @@ const char *array_mp_8192f_txpwr_lmt_type1[] = {
 	"ETSI", "2.4G", "40M", "HT", "2T", "14", "63",
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
+#endif
 #endif
 
 void
@@ -7575,6 +7589,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type10(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE11
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F_TYPE10)
+extern __typeof__(array_mp_8192f_txpwr_lmt_type10) array_mp_8192f_txpwr_lmt_type11
+    __attribute__((alias("array_mp_8192f_txpwr_lmt_type10")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type11[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "32",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -7830,6 +7850,7 @@ const char *array_mp_8192f_txpwr_lmt_type11[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type11(struct dm_struct *dm)
@@ -7894,6 +7915,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type11(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE12
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F_TYPE10)
+extern __typeof__(array_mp_8192f_txpwr_lmt_type10) array_mp_8192f_txpwr_lmt_type12
+    __attribute__((alias("array_mp_8192f_txpwr_lmt_type10")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type12[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "32",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -8149,6 +8176,7 @@ const char *array_mp_8192f_txpwr_lmt_type12[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type12(struct dm_struct *dm)
@@ -8213,6 +8241,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type12(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE13
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F_TYPE10)
+extern __typeof__(array_mp_8192f_txpwr_lmt_type10) array_mp_8192f_txpwr_lmt_type13
+    __attribute__((alias("array_mp_8192f_txpwr_lmt_type10")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type13[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "32",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -8468,6 +8502,7 @@ const char *array_mp_8192f_txpwr_lmt_type13[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type13(struct dm_struct *dm)
@@ -8532,6 +8567,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type13(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE14
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F)
+extern __typeof__(array_mp_8192f_txpwr_lmt) array_mp_8192f_txpwr_lmt_type14
+    __attribute__((alias("array_mp_8192f_txpwr_lmt")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type14[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "36",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -8787,6 +8828,7 @@ const char *array_mp_8192f_txpwr_lmt_type14[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type14(struct dm_struct *dm)
@@ -8851,6 +8893,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type14(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE15
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F_TYPE10)
+extern __typeof__(array_mp_8192f_txpwr_lmt_type10) array_mp_8192f_txpwr_lmt_type15
+    __attribute__((alias("array_mp_8192f_txpwr_lmt_type10")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type15[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "32",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -9106,6 +9154,7 @@ const char *array_mp_8192f_txpwr_lmt_type15[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type15(struct dm_struct *dm)
@@ -9170,6 +9219,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type15(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE16
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F_TYPE10)
+extern __typeof__(array_mp_8192f_txpwr_lmt_type10) array_mp_8192f_txpwr_lmt_type16
+    __attribute__((alias("array_mp_8192f_txpwr_lmt_type10")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type16[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "32",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -9425,6 +9480,7 @@ const char *array_mp_8192f_txpwr_lmt_type16[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type16(struct dm_struct *dm)
@@ -9489,6 +9545,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type16(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE17
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F_TYPE10)
+extern __typeof__(array_mp_8192f_txpwr_lmt_type10) array_mp_8192f_txpwr_lmt_type17
+    __attribute__((alias("array_mp_8192f_txpwr_lmt_type10")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type17[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "32",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -9744,6 +9806,7 @@ const char *array_mp_8192f_txpwr_lmt_type17[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type17(struct dm_struct *dm)
@@ -9808,6 +9871,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type17(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE18
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F_TYPE10)
+extern __typeof__(array_mp_8192f_txpwr_lmt_type10) array_mp_8192f_txpwr_lmt_type18
+    __attribute__((alias("array_mp_8192f_txpwr_lmt_type10")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type18[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "32",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -10063,6 +10132,7 @@ const char *array_mp_8192f_txpwr_lmt_type18[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type18(struct dm_struct *dm)
@@ -10127,6 +10197,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type18(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE19
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F_TYPE10)
+extern __typeof__(array_mp_8192f_txpwr_lmt_type10) array_mp_8192f_txpwr_lmt_type19
+    __attribute__((alias("array_mp_8192f_txpwr_lmt_type10")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type19[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "32",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -10382,6 +10458,7 @@ const char *array_mp_8192f_txpwr_lmt_type19[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type19(struct dm_struct *dm)
@@ -10446,6 +10523,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type19(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE2
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F)
+extern __typeof__(array_mp_8192f_txpwr_lmt) array_mp_8192f_txpwr_lmt_type2
+    __attribute__((alias("array_mp_8192f_txpwr_lmt")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type2[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "36",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -10701,6 +10784,7 @@ const char *array_mp_8192f_txpwr_lmt_type2[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type2(struct dm_struct *dm)
@@ -10765,6 +10849,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type2(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE20
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F_TYPE10)
+extern __typeof__(array_mp_8192f_txpwr_lmt_type10) array_mp_8192f_txpwr_lmt_type20
+    __attribute__((alias("array_mp_8192f_txpwr_lmt_type10")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type20[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "32",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -11020,6 +11110,7 @@ const char *array_mp_8192f_txpwr_lmt_type20[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type20(struct dm_struct *dm)
@@ -11084,6 +11175,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type20(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE21
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F_TYPE10)
+extern __typeof__(array_mp_8192f_txpwr_lmt_type10) array_mp_8192f_txpwr_lmt_type21
+    __attribute__((alias("array_mp_8192f_txpwr_lmt_type10")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type21[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "32",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -11339,6 +11436,7 @@ const char *array_mp_8192f_txpwr_lmt_type21[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type21(struct dm_struct *dm)
@@ -11403,6 +11501,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type21(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE22
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F_TYPE10)
+extern __typeof__(array_mp_8192f_txpwr_lmt_type10) array_mp_8192f_txpwr_lmt_type22
+    __attribute__((alias("array_mp_8192f_txpwr_lmt_type10")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type22[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "32",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -11658,6 +11762,7 @@ const char *array_mp_8192f_txpwr_lmt_type22[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type22(struct dm_struct *dm)
@@ -11722,6 +11827,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type22(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE23
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F_TYPE10)
+extern __typeof__(array_mp_8192f_txpwr_lmt_type10) array_mp_8192f_txpwr_lmt_type23
+    __attribute__((alias("array_mp_8192f_txpwr_lmt_type10")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type23[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "32",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -11977,6 +12088,7 @@ const char *array_mp_8192f_txpwr_lmt_type23[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type23(struct dm_struct *dm)
@@ -12041,6 +12153,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type23(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE24
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F_TYPE10)
+extern __typeof__(array_mp_8192f_txpwr_lmt_type10) array_mp_8192f_txpwr_lmt_type24
+    __attribute__((alias("array_mp_8192f_txpwr_lmt_type10")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type24[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "32",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -12296,6 +12414,7 @@ const char *array_mp_8192f_txpwr_lmt_type24[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type24(struct dm_struct *dm)
@@ -12360,6 +12479,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type24(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE25
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F_TYPE10)
+extern __typeof__(array_mp_8192f_txpwr_lmt_type10) array_mp_8192f_txpwr_lmt_type25
+    __attribute__((alias("array_mp_8192f_txpwr_lmt_type10")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type25[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "32",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -12615,6 +12740,7 @@ const char *array_mp_8192f_txpwr_lmt_type25[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type25(struct dm_struct *dm)
@@ -12679,6 +12805,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type25(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE26
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F_TYPE10)
+extern __typeof__(array_mp_8192f_txpwr_lmt_type10) array_mp_8192f_txpwr_lmt_type26
+    __attribute__((alias("array_mp_8192f_txpwr_lmt_type10")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type26[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "32",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -12934,6 +13066,7 @@ const char *array_mp_8192f_txpwr_lmt_type26[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type26(struct dm_struct *dm)
@@ -12998,6 +13131,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type26(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE27
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F_TYPE10)
+extern __typeof__(array_mp_8192f_txpwr_lmt_type10) array_mp_8192f_txpwr_lmt_type27
+    __attribute__((alias("array_mp_8192f_txpwr_lmt_type10")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type27[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "32",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -13253,6 +13392,7 @@ const char *array_mp_8192f_txpwr_lmt_type27[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type27(struct dm_struct *dm)
@@ -13317,6 +13457,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type27(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE28
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F_TYPE10)
+extern __typeof__(array_mp_8192f_txpwr_lmt_type10) array_mp_8192f_txpwr_lmt_type28
+    __attribute__((alias("array_mp_8192f_txpwr_lmt_type10")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type28[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "32",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -13572,6 +13718,7 @@ const char *array_mp_8192f_txpwr_lmt_type28[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type28(struct dm_struct *dm)
@@ -13636,6 +13783,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type28(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE29
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F_TYPE10)
+extern __typeof__(array_mp_8192f_txpwr_lmt_type10) array_mp_8192f_txpwr_lmt_type29
+    __attribute__((alias("array_mp_8192f_txpwr_lmt_type10")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type29[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "32",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -13891,6 +14044,7 @@ const char *array_mp_8192f_txpwr_lmt_type29[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type29(struct dm_struct *dm)
@@ -13955,6 +14109,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type29(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE3
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F_TYPE10)
+extern __typeof__(array_mp_8192f_txpwr_lmt_type10) array_mp_8192f_txpwr_lmt_type3
+    __attribute__((alias("array_mp_8192f_txpwr_lmt_type10")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type3[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "32",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -14210,6 +14370,7 @@ const char *array_mp_8192f_txpwr_lmt_type3[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type3(struct dm_struct *dm)
@@ -14274,6 +14435,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type3(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE30
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F_TYPE10)
+extern __typeof__(array_mp_8192f_txpwr_lmt_type10) array_mp_8192f_txpwr_lmt_type30
+    __attribute__((alias("array_mp_8192f_txpwr_lmt_type10")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type30[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "32",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -14529,6 +14696,7 @@ const char *array_mp_8192f_txpwr_lmt_type30[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type30(struct dm_struct *dm)
@@ -14593,6 +14761,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type30(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE31
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F_TYPE10)
+extern __typeof__(array_mp_8192f_txpwr_lmt_type10) array_mp_8192f_txpwr_lmt_type31
+    __attribute__((alias("array_mp_8192f_txpwr_lmt_type10")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type31[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "32",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -14848,6 +15022,7 @@ const char *array_mp_8192f_txpwr_lmt_type31[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type31(struct dm_struct *dm)
@@ -14912,6 +15087,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type31(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE4
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F_TYPE10)
+extern __typeof__(array_mp_8192f_txpwr_lmt_type10) array_mp_8192f_txpwr_lmt_type4
+    __attribute__((alias("array_mp_8192f_txpwr_lmt_type10")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type4[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "32",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -15167,6 +15348,7 @@ const char *array_mp_8192f_txpwr_lmt_type4[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type4(struct dm_struct *dm)
@@ -15231,6 +15413,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type4(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE5
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F)
+extern __typeof__(array_mp_8192f_txpwr_lmt) array_mp_8192f_txpwr_lmt_type5
+    __attribute__((alias("array_mp_8192f_txpwr_lmt")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type5[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "36",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -15486,6 +15674,7 @@ const char *array_mp_8192f_txpwr_lmt_type5[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type5(struct dm_struct *dm)
@@ -15550,6 +15739,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type5(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE6
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F_TYPE10)
+extern __typeof__(array_mp_8192f_txpwr_lmt_type10) array_mp_8192f_txpwr_lmt_type6
+    __attribute__((alias("array_mp_8192f_txpwr_lmt_type10")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type6[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "32",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -15805,6 +16000,7 @@ const char *array_mp_8192f_txpwr_lmt_type6[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type6(struct dm_struct *dm)
@@ -15869,6 +16065,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type6(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE7
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F_TYPE10)
+extern __typeof__(array_mp_8192f_txpwr_lmt_type10) array_mp_8192f_txpwr_lmt_type7
+    __attribute__((alias("array_mp_8192f_txpwr_lmt_type10")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type7[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "32",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -16124,6 +16326,7 @@ const char *array_mp_8192f_txpwr_lmt_type7[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type7(struct dm_struct *dm)
@@ -16188,6 +16391,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type7(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE8
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F_TYPE10)
+extern __typeof__(array_mp_8192f_txpwr_lmt_type10) array_mp_8192f_txpwr_lmt_type8
+    __attribute__((alias("array_mp_8192f_txpwr_lmt_type10")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type8[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "32",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -16443,6 +16652,7 @@ const char *array_mp_8192f_txpwr_lmt_type8[] = {
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
 #endif
+#endif
 
 void
 odm_read_and_config_mp_8192f_txpwr_lmt_type8(struct dm_struct *dm)
@@ -16507,6 +16717,12 @@ odm_read_and_config_mp_8192f_txpwr_lmt_type8(struct dm_struct *dm)
  ******************************************************************************/
 
 #ifdef CONFIG_8192F_TYPE9
+/* Identical immutable lookup entries share backing storage on this SoC.
+ * Keep the original initializer for builds without the canonical variant. */
+#if defined(CONFIG_RTL9607C) && defined(CONFIG_8192F_TYPE10)
+extern __typeof__(array_mp_8192f_txpwr_lmt_type10) array_mp_8192f_txpwr_lmt_type9
+    __attribute__((alias("array_mp_8192f_txpwr_lmt_type10")));
+#else
 const char *array_mp_8192f_txpwr_lmt_type9[] = {
 	"FCC", "2.4G", "20M", "CCK", "1T", "01", "32",
 	"ETSI", "2.4G", "20M", "CCK", "1T", "01", "26",
@@ -16761,6 +16977,7 @@ const char *array_mp_8192f_txpwr_lmt_type9[] = {
 	"ETSI", "2.4G", "40M", "HT", "2T", "14", "63",
 	"MKK", "2.4G", "40M", "HT", "2T", "14", "63"
 };
+#endif
 #endif
 
 void

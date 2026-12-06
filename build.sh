@@ -147,8 +147,11 @@ test "$(make -s -C "$K" kernelversion)" = "$EXPECTED_KVER" || {
 if [ -z "${RADIO_CALIBRATION_JSON:-}" ] && [ -f "$SDK/secrets/radio-calibration.json" ]; then
     RADIO_CALIBRATION_JSON="$SDK/secrets/radio-calibration.json"
 fi
+python3 -I "$SDK/tests/wireless-static-dedup.py" --check-only
 python3 "$BSP/tools/embed-radio-calibration.py" "$K" ${RADIO_CALIBRATION_JSON:+"$RADIO_CALIBRATION_JSON"}
 patch -d "$K" -p1 < "$BSP/patches/proc-entry-inode-id.patch"
+patch --batch --forward --fuzz=0 -d "$K" -p1 < "$BSP/patches/kmemleak-boot-pool-reclaim.patch"
+patch --batch --forward --fuzz=0 -d "$K" -p1 < "$BSP/patches/rtl9607c-runtime-sections-keep.patch"
 
 # --- 5. rootfs (BEFORE the kernel: the initramfs is baked in during the kernel build) ---
 if [ -z "$SKIP_USERSPACE" ]; then
@@ -233,6 +236,10 @@ if command -v depmod >/dev/null 2>&1; then
 	printf 'kernel/drivers/net/ethernet/realtek/rtk_fc.ko\n' > "$WORK/rootfs-tree/lib/modules/$KREL/modules.order"
 	depmod -b "$WORK/rootfs-tree" "$KREL"
 fi
+# Immutable distribution label; it must not be masked by persistent /etc.
+FIRMWARE_RELEASE=${FIRMWARE_RELEASE:-$KVER}
+case "$FIRMWARE_RELEASE" in ''|*[!A-Za-z0-9._+-]*) echo 'Invalid firmware release label' >&2; exit 1 ;; esac
+printf '%s\n' "$FIRMWARE_RELEASE" > "$WORK/rootfs-tree/usr/share/firmware-release"
 python3 "$BSP/tools/pack-ram-rootfs.py" "$WORK/rootfs-tree" "$WORK/ram-rootfs" "$WORK/rescue/busybox-static"
 sed -i 's|^CONFIG_INITRAMFS_SOURCE=.*|CONFIG_INITRAMFS_SOURCE="../ram-rootfs ../../sdk/rootfs/initramfs-devnodes.txt"|' "$K/.config"
 if [ "$BOOT_COMPRESSION" = gz ]; then

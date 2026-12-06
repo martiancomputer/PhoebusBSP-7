@@ -450,35 +450,25 @@ void _rtk_fc_rtlglue_printf(char* fmt, ...)
 
 void _rtk_fc_tracelog_printf(int bitmask,int color, int bgcolor, char *string, const char *func, int line, char *dbgtmp, ...)
 {
-#define TRACELOG_LEN	512
-	int mt_trace_i;
-	va_list aList;
-	char char_temp[TRACELOG_LEN]={0};
+	char message[512];
+	va_list args;
+	int length;
 
-	va_start(aList, dbgtmp);
-	vsprintf(char_temp, dbgtmp, aList);
-	va_end (aList);
+	/* Flow-table pressure can emit warnings on the forwarding path.
+	 * Do not format messages that will never reach the console.
+	 */
+	if (bitmask == FC_DEBUG_LEVEL_WARN && !printk_ratelimit())
+		return;
 
-	
-	for(mt_trace_i=1;mt_trace_i<TRACELOG_LEN;mt_trace_i++) 
-	{ 
-		if(char_temp[mt_trace_i]==0)
-		{
-			if(char_temp[mt_trace_i-1]=='\n') 
-				char_temp[mt_trace_i-1]=' ';
-			else 
-				break;
-		}
-	}
-	if(bitmask == FC_DEBUG_LEVEL_WARN)
-	{
-		if(printk_ratelimit())
-			rtlglue_printf("\033[1;%d;%dm[%s] %s \033[1;30;40m@%s(%d)\033[0m\n",color,bgcolor,string,char_temp,func,line);
-	}
-	else
-	{
-		rtlglue_printf("\033[1;%d;%dm[%s] %s \033[1;30;40m@%s(%d)\033[0m\n",color,bgcolor,string,char_temp,func,line);
-	}
+	va_start(args, dbgtmp);
+	length = vscnprintf(message, sizeof(message), dbgtmp, args);
+	va_end(args);
+
+	if (length > 0 && message[length - 1] == '\n')
+		message[length - 1] = ' ';
+
+	rtlglue_printf("\033[1;%d;%dm[%s] %s \033[1;30;40m@%s(%d)\033[0m\n",
+		      color, bgcolor, string, message, func, line);
 }
 
 

@@ -37,3 +37,6 @@ obj-$(CONFIG_RTL819X_WDT) += rtl8198d_wdt.o
 #CPPFLAGS_vmlinux.lds := -DTEXT_OFFSET=$(TEXT_OFFSET)
 #export KBUILD_LDS := arch/arm64/bsp/vmlinux.lds
 #extra-y += vmlinux.lds
+
+# Root-only live accounting; retained memblock is required by the adapter.
+obj-$(CONFIG_DEBUG_FS) += memory-diag.o
