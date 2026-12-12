@@ -7,6 +7,9 @@
  * Copyright (C) 2006-2012 Tony Wu (tonywu@realtek.com)
  */
 #include <linux/of_fdt.h>
+#include <linux/init.h>
+#include <linux/string.h>
+#include <asm/bootinfo.h>
 #include <linux/delay.h>
 #include <linux/memblock.h>
 #include <asm/prom.h>
@@ -129,14 +132,28 @@ static int __init early_init_dt_find_memory(unsigned long node,
 	return 0;
 }
 #endif
+#include "ubi-bootargs.h"
+static char ubi_compat_cmdline[COMMAND_LINE_SIZE] __initdata;
+
 /* callback function */
 void __init plat_mem_setup(void)
 {
+ int fixed=rtl_ubi_bootargs(arcs_cmdline,ubi_compat_cmdline,sizeof(ubi_compat_cmdline));
+ if(fixed>0) {
+  strscpy(arcs_cmdline,ubi_compat_cmdline,COMMAND_LINE_SIZE);
+  pr_info("UBI: enabled per-device Fastmap for legacy short-form boot arguments\n");
+ } else if(fixed<0) {
+  pr_warn("UBI: command line too long for Fastmap compatibility; retaining supplied arguments\n");
+ }
+
 	/* define io/mem region */
 	ioport_resource.start = 0x14000000;
 	ioport_resource.end = 0x1fffffff;
 
-	iomem_resource.start = 0x14000000;
+	/* The root must contain DRAM as well as MMIO. Restricting it to
+	 * MMIO makes MIPS resource_init() silently fail to register System RAM
+	 * and its kernel code/data/BSS children in /proc/iomem. */
+	iomem_resource.start = 0;
 	iomem_resource.end = 0x1fffffff;
 
 	/* set reset vectors */

@@ -11,6 +11,8 @@
 #include <linux/iopoll.h>
 #include <linux/module.h>
 #include <linux/jiffies.h>
+#include <linux/ktime.h>
+#include <linux/unaligned.h>
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/partitions.h>
 #include <linux/mutex.h>
@@ -24,12 +26,17 @@
 #define CHIP_BYTES SZ_128M
 #define SCRATCH_OFF 2176 /* cacheline-aligned six tag + ten BCH bytes */
 #define BUF_BYTES 4096
+#define DMA_ADDRESS_LIMIT SZ_256M
 #define SN_CFG 0x00
 #define SN_CS 0x04
 #define SN_WCMD 0x08
 #define SN_RCMD 0x0c
 #define SN_RDATA 0x10
 #define SN_WDATA 0x14
+#define SN_DMA_TRIG 0x18
+#define SN_DMA_ADDR 0x1c
+#define SN_DMA_LEN 0x24
+#define SN_DMA_BUSY (BIT(1) | BIT(2) | BIT(5))
 #define SN_STATUS 0x40
 #define ECC_CFG 0x00
 #define ECC_TRIG 0x08
@@ -37,6 +44,14 @@
 #define ECC_TAG 0x10
 #define ECC_STATUS 0x14
 #define ECC_IRQ 0x18
+
+enum nand_buf_owner { NAND_BUF_CPU, NAND_BUF_NAND, NAND_BUF_BCH };
+
+struct nand_read_buf {
+	u8 *cpu;
+	dma_addr_t dma;
+	enum nand_buf_owner owner;
+};
 
 struct phoebus_nand {
 	struct device *dev;
@@ -48,7 +63,10 @@ struct phoebus_nand {
 	u64 pages, raw_pages, corrected, failed, timeouts, bad_queries, marker_reads;
 	u64 bch_sectors;
 	u32 last_page, last_ecc, last_ecc_page;
-	bool poisoned;
+	bool poisoned, dma_active, fast_read;
+	u8 read_width;
+	struct nand_read_buf read_buf[2], *active_read;
+	u64 dma_pages, overlapped_pages;
 };
 
 #ifdef CONFIG_RTL9607C_SINGLE_UBI_LAYOUT
@@ -91,13 +109,25 @@ static void wr(void __iomem *base, unsigned int reg, u32 value)
 
 static int sn_wait(struct phoebus_nand *n)
 {
-	u32 v;
-	int ret = read_poll_timeout(rd, v, !(v & BIT(3)), 1, 2000,
-				    false, n->sn, SN_STATUS);
+	u32 status;
+	int ret;
+
+	/* Preserve the established programming path's wait behaviour. Only
+	 * read operations opt into the short atomic poll under the mutex.
+	 */
+	if (!n->fast_read) {
+		ret = read_poll_timeout(rd, status, !(status & BIT(3)), 1, 2000,
+					false, n->sn, SN_STATUS);
+	} else {
+		if (!(rd(n->sn, SN_STATUS) & BIT(3)))
+			return 0;
+		ret = read_poll_timeout_atomic(rd, status, !(status & BIT(3)), 1, 2000,
+					       false, n->sn, SN_STATUS);
+	}
 	if (ret) {
 		n->timeouts++;
 		n->poisoned = true;
-		dev_err_ratelimited(n->dev, "controller timeout; reads disabled\n");
+		dev_err_ratelimited(n->dev, "controller timeout; buffers quarantined\n");
 	}
 	return ret;
 }
@@ -134,68 +164,213 @@ static int sn_rx(struct phoebus_nand *n, u8 *buf, unsigned int len)
 	return 0;
 }
 
-static int sn_feature(struct phoebus_nand *n, u8 addr, u8 *val)
+/* GEN2 CS writes are asynchronous. Observe deassertion before another
+ * command, otherwise rapid cache reads can merge and return all ones.
+ */
+static int sn_select(struct phoebus_nand *n, bool inactive)
 {
+	u32 status;
 	int ret;
 
-	wr(n->sn, SN_CS, 0);
+	if (n->dma_active)
+		return -EBUSY;
+	ret = sn_wait(n);
+	if (ret)
+		return ret;
+	wr(n->sn, SN_CS, inactive);
+	if (!!(rd(n->sn, SN_STATUS) & BIT(0)) == inactive)
+		return 0;
+	ret = read_poll_timeout_atomic(rd, status,
+				       !!(status & BIT(0)) == inactive, 1, 2000,
+				       false, n->sn, SN_STATUS);
+	if (ret) {
+		n->timeouts++;
+		n->poisoned = true;
+	}
+	return ret;
+}
+
+static int sn_feature(struct phoebus_nand *n, u8 addr, u8 *val)
+{
+	int ret, endret;
+
+	ret = sn_select(n, false);
+	if (ret)
+		return ret;
 	ret = sn_tx(n, (0x0fU << 24) | (addr << 16), 2);
 	if (!ret)
 		ret = sn_rx(n, val, 1);
-	wr(n->sn, SN_CS, 1);
-	return ret;
+	endret = sn_select(n, true);
+	return ret ? ret : endret;
+}
+
+static int sn_start_page(struct phoebus_nand *n, u32 page)
+{
+	int ret, endret;
+
+	if (n->poisoned)
+		return -EIO;
+	if (page >= CHIP_BYTES / PAGE_BYTES)
+		return -EINVAL;
+	ret = sn_select(n, false);
+	if (ret)
+		return ret;
+	ret = sn_tx(n, (0x13U << 24) | page, 4);
+	endret = sn_select(n, true);
+	return ret ? ret : endret;
+}
+
+static int sn_finish_page(struct phoebus_nand *n, u32 page)
+{
+	u64 deadline = ktime_get_ns() + 10 * NSEC_PER_MSEC;
+	unsigned int tries;
+	u8 status;
+	int ret;
+
+	for (tries = 0; tries < 10000; tries++) {
+		ret = sn_feature(n, 0xc0, &status);
+		if (ret)
+			return ret;
+		if (!(status & BIT(0))) {
+			n->last_page = page;
+			return 0;
+		}
+		if (ktime_get_ns() >= deadline)
+			break;
+		udelay(1);
+	}
+	n->timeouts++;
+	n->poisoned = true;
+	return -ETIMEDOUT;
 }
 
 static int sn_load_page(struct phoebus_nand *n, u32 page)
 {
-	u8 status;
-	unsigned int tries;
+	int ret = sn_start_page(n, page);
+
+	return ret ? ret : sn_finish_page(n, page);
+}
+
+static bool sn_read_buffer_valid(struct phoebus_nand *n,
+				 struct nand_read_buf *buf)
+{
+	return buf && (buf == &n->read_buf[0] || buf == &n->read_buf[1]) &&
+		buf->cpu && buf->owner == NAND_BUF_CPU;
+}
+
+/* DMA always targets an entire private page+OOB, never caller memory. */
+static int sn_cache_begin(struct phoebus_nand *n, struct nand_read_buf *buf)
+{
+	dma_addr_t dma;
 	int ret;
 
 	if (n->poisoned)
 		return -EIO;
-	n->last_page = page;
-	wr(n->sn, SN_CS, 0);
-	ret = sn_tx(n, (0x13U << 24) | page, 4);
-	wr(n->sn, SN_CS, 1);
+	if (n->dma_active)
+		return -EBUSY;
+	if ((buf && !sn_read_buffer_valid(n, buf)) || (!buf && !n->buf))
+		return -EINVAL;
+	dma = buf ? buf->dma : n->dma;
+	if (!IS_ALIGNED(dma, 32) || dma > DMA_ADDRESS_LIMIT - BUF_BYTES)
+		return -EINVAL;
+	ret = sn_select(n, false);
 	if (ret)
 		return ret;
-	for (tries = 0; tries < 200; tries++) {
-		ret = sn_feature(n, 0xc0, &status);
-		if (ret)
-			return ret;
-		if (!(status & BIT(0)))
-			break;
-		usleep_range(50, 100);
+	ret = sn_tx(n, n->read_width == 2 ? 0x6b000000 :
+			  n->read_width == 1 ? 0x3b000000 : 0x03000000, 4);
+	if (ret)
+		goto deselect;
+	if (buf) {
+		dma_sync_single_for_device(n->dev, dma, BUF_BYTES, DMA_BIDIRECTIONAL);
+		buf->owner = NAND_BUF_NAND;
 	}
-	if (tries == 200) {
-		n->timeouts++;
-		n->poisoned = true;
-		return -ETIMEDOUT;
-	}
+	dma_wmb();
+	wr(n->sn, SN_DMA_ADDR, dma);
+	wr(n->sn, SN_DMA_LEN, (n->read_width << 28) | (PAGE_BYTES + OOB_BYTES));
+	ret = sn_wait(n);
+	if (ret)
+		goto deselect;
+	n->active_read = buf;
+	n->dma_active = true;
+	wr(n->sn, SN_DMA_TRIG, 0); /* Read, never program. */
 	return 0;
+deselect:
+	if (!n->dma_active)
+		sn_select(n, true);
+	return ret;
+}
+
+static int sn_cache_finish(struct phoebus_nand *n)
+{
+	struct nand_read_buf *buf = n->active_read;
+	u32 status;
+	int ret;
+
+	if (!n->dma_active)
+		return -EINVAL;
+	ret = read_poll_timeout_atomic(rd, status, !(status & SN_DMA_BUSY),
+				       1, 2000, false, n->sn, SN_STATUS);
+	if (!ret)
+		ret = sn_wait(n);
+	if (ret) {
+		/* Either ASIC may still own memory. Never unmap/free on timeout. */
+		n->poisoned = true;
+		n->timeouts++;
+		dev_err_ratelimited(n->dev, "NAND DMA timeout; buffers quarantined\n");
+		return ret;
+	}
+	dma_rmb();
+	if (buf) {
+		dma_sync_single_for_cpu(n->dev, buf->dma, BUF_BYTES, DMA_BIDIRECTIONAL);
+		buf->owner = NAND_BUF_CPU;
+	}
+	n->active_read = NULL;
+	n->dma_active = false;
+	n->dma_pages++;
+	return sn_select(n, true);
 }
 
 static int sn_cache_read(struct phoebus_nand *n, unsigned int column,
 			 u8 *buf, unsigned int len)
 {
-	int ret;
+	int ret, endret;
 
-	wr(n->sn, SN_CS, 0);
-	/* 0x03, two column bytes, one dummy byte; 1-1-1 mode. */
+	if (n->poisoned || n->dma_active)
+		return -EIO;
+	if (!len || column >= PAGE_BYTES + OOB_BYTES ||
+	    len > PAGE_BYTES + OOB_BYTES - column)
+		return -EINVAL;
+	if (!column && buf == n->buf && len == PAGE_BYTES + OOB_BYTES) {
+		ret = sn_cache_begin(n, NULL);
+		return ret ? ret : sn_cache_finish(n);
+	}
+	ret = sn_select(n, false);
+	if (ret)
+		return ret;
+	/* Small marker reads keep the stock single-lane PIO command. */
 	ret = sn_tx(n, 0x03000000 | (column << 8), 4);
 	if (!ret)
 		ret = sn_rx(n, buf, len);
-	wr(n->sn, SN_CS, 1);
+	endret = sn_select(n, true);
+	return ret ? ret : endret;
+}
+
+static int sn_read_page(struct phoebus_nand *n, u32 page,
+			struct nand_read_buf *buf)
+{
+	int ret = sn_load_page(n, page);
+
+	if (!ret)
+		ret = sn_cache_begin(n, buf);
+	if (!ret)
+		ret = sn_cache_finish(n);
 	return ret;
 }
 
 static int sn_page(struct phoebus_nand *n, u32 page)
 {
-	int ret = sn_load_page(n, page);
+	int ret = sn_read_page(n, page, NULL);
 
-	if (!ret)
-		ret = sn_cache_read(n, 0, n->buf, PAGE_BYTES + OOB_BYTES);
 	if (!ret)
 		n->pages++;
 	return ret;
@@ -204,88 +379,142 @@ static int sn_page(struct phoebus_nand *n, u32 page)
 static int erased_sector(const u8 *data, const u8 *tag)
 {
 	unsigned int i, flips = 0;
+	u32 word;
 
-	for (i = 0; i < 512; i++)
-		flips += hweight8(~data[i]);
-	for (i = 0; i < 16; i++)
-		flips += hweight8(~tag[i]);
-	return flips <= 4 ? flips : -1; /* stock MAX_ALLOWED_ERR_IN_BLANK_PAGE */
+	for (i = 0; i < 512; i += sizeof(word)) {
+		word = get_unaligned((const u32 *)(data + i));
+		if (word != ~0U) {
+			flips += hweight32(~word);
+			if (flips > 4)
+				return -1;
+		}
+	}
+	for (i = 0; i < 16; i += sizeof(word)) {
+		word = get_unaligned((const u32 *)(tag + i));
+		if (word != ~0U) {
+			flips += hweight32(~word);
+			if (flips > 4)
+				return -1;
+		}
+	}
+	return flips;
 }
 
-static int bch_decode(struct phoebus_nand *n)
+/* Partial syncs are permitted by the DMA API. Only this sector and the
+ * isolated scratch line belong to BCH; the rest of this mapping is untouched.
+ */
+static void sn_bch_device(struct phoebus_nand *n, struct nand_read_buf *buf,
+			  unsigned int sector)
 {
+	if (!buf)
+		return;
+	dma_sync_single_for_device(n->dev, buf->dma + sector * 512, 512,
+				   DMA_BIDIRECTIONAL);
+	dma_sync_single_for_device(n->dev, buf->dma + SCRATCH_OFF, 32,
+				   DMA_BIDIRECTIONAL);
+	buf->owner = NAND_BUF_BCH;
+}
+
+static void sn_bch_cpu(struct phoebus_nand *n, struct nand_read_buf *buf,
+		       unsigned int sector)
+{
+	if (!buf)
+		return;
+	dma_sync_single_for_cpu(n->dev, buf->dma + sector * 512, 512,
+				DMA_BIDIRECTIONAL);
+	dma_sync_single_for_cpu(n->dev, buf->dma + SCRATCH_OFF, 32,
+				DMA_BIDIRECTIONAL);
+	buf->owner = NAND_BUF_CPU;
+}
+
+static int bch_decode_buffer(struct phoebus_nand *n, struct nand_read_buf *buf)
+{
+	u8 *data, *tag;
+	dma_addr_t dma;
+	u8 packed[16] __aligned(4);
 	unsigned int sector, bits, max_bits = 0;
-	u8 *tag = n->buf + SCRATCH_OFF;
 	u32 cfg, status;
 	int ret;
 	bool ecc_error = false;
 
+	if ((buf && !sn_read_buffer_valid(n, buf)) ||
+	    (n->dma_active && n->active_read == buf))
+		return -EBUSY;
+	data = buf ? buf->cpu : n->buf;
+	dma = buf ? buf->dma : n->dma;
+	tag = data + SCRATCH_OFF;
 	for (sector = 0; sector < 4; sector++) {
-		memcpy(tag, n->buf + PAGE_BYTES + sector * 6, 6);
-		memcpy(tag + 6, n->buf + PAGE_BYTES + 24 + sector * 10, 10);
-		/* Inspect erased data BEFORE the decoder can modify it. */
-		ret = erased_sector(n->buf + sector * 512, tag);
+		memcpy(packed, data + PAGE_BYTES + sector * 6, 6);
+		memcpy(packed + 6, data + PAGE_BYTES + 24 + sector * 10, 10);
+		ret = erased_sector(data + sector * 512, packed);
 		if (ret >= 0) {
-			memset(n->buf + sector * 512, 0xff, 512);
-			memset(n->buf + PAGE_BYTES + sector * 6, 0xff, 6);
-			memset(n->buf + PAGE_BYTES + 24 + sector * 10, 0xff, 10);
+			if (ret) {
+				memset(data + sector * 512, 0xff, 512);
+				memset(data + PAGE_BYTES + sector * 6, 0xff, 6);
+				memset(data + PAGE_BYTES + 24 + sector * 10, 0xff, 10);
+			}
 			n->mtd.ecc_stats.corrected += ret;
 			n->corrected += ret;
 			max_bits = max_t(unsigned int, max_bits, ret);
 			continue;
 		}
-		cfg = rd(n->ecc, ECC_CFG);
-		cfg = (cfg & ~GENMASK(29, 28)) | BIT(20); /* BCH6, dummy-ready */
+		memcpy(tag, packed, sizeof(packed));
+		sn_bch_device(n, buf, sector);
+		cfg = (rd(n->ecc, ECC_CFG) & ~GENMASK(29, 28)) | BIT(20);
 		wr(n->ecc, ECC_CFG, cfg);
 		wr(n->ecc, ECC_IRQ, BIT(0));
-		wr(n->ecc, ECC_TAG, n->dma + SCRATCH_OFF);
-		wr(n->ecc, ECC_DATA, n->dma + sector * 512);
+		wr(n->ecc, ECC_TAG, dma + SCRATCH_OFF);
+		wr(n->ecc, ECC_DATA, dma + sector * 512);
 		dma_wmb();
 		n->bch_sectors++;
 		n->last_ecc_page = n->last_page;
-		wr(n->ecc, ECC_TRIG, 0); /* decode, not encode */
-		ret = read_poll_timeout(rd, status, !(status & 3), 1, 2000,
-					false, n->ecc, ECC_STATUS);
+		wr(n->ecc, ECC_TRIG, 0);
+		ret = read_poll_timeout_atomic(rd, status, !(status & 3), 1, 2000,
+					       false, n->ecc, ECC_STATUS);
 		n->last_ecc = status;
 		if (ret) {
 			n->timeouts++;
 			n->poisoned = true;
-			dev_err_ratelimited(n->dev, "BCH timeout; DMA buffer retained, reads disabled\n");
+			dev_err_ratelimited(n->dev, "BCH timeout; buffers quarantined\n");
 			return ret;
 		}
 		dma_rmb();
-		if (status & BIT(8)) {
+		sn_bch_cpu(n, buf, sector);
+		bits = (status >> 12) & 0xff;
+		if ((status & BIT(8)) || bits > 6) {
 			n->mtd.ecc_stats.failed++;
 			n->failed++;
+			ecc_error = true;
 			dev_warn_ratelimited(n->dev, "uncorrectable BCH page=%u sector=%u status=%08x\n",
 					    n->last_page, sector, status);
-			ecc_error = true;
-			continue;
-		}
-		bits = (status >> 12) & 0xff;
-		if (bits > 6) {
-			n->mtd.ecc_stats.failed++;
-			n->failed++;
-			ecc_error = true;
 			continue;
 		}
 		n->mtd.ecc_stats.corrected += bits;
 		n->corrected += bits;
 		max_bits = max(max_bits, bits);
-		memcpy(n->buf + PAGE_BYTES + sector * 6, tag, 6);
+		if (bits)
+			memcpy(data + PAGE_BYTES + sector * 6, tag, 6);
 	}
 	return ecc_error ? -EBADMSG : (int)max_bits;
+}
+
+static int bch_decode(struct phoebus_nand *n)
+{
+	return bch_decode_buffer(n, NULL);
 }
 
 static int nand_read_oob(struct mtd_info *mtd, loff_t from, struct mtd_oob_ops *ops)
 {
 	struct phoebus_nand *n = mtd->priv;
+	struct nand_read_buf *page_buf = n->read_buf[0].cpu ? &n->read_buf[0] : NULL;
+	struct nand_read_buf *next_buf = n->read_buf[1].cpu ? &n->read_buf[1] : NULL;
 	size_t data_left = ops->len, oob_left = ops->ooblen, chunk;
 	unsigned int off = from % PAGE_BYTES, oob_off = ops->ooboffs;
 	unsigned int avail = ops->mode == MTD_OPS_AUTO_OOB ? 20 : OOB_BYTES;
 	u32 page = from / PAGE_BYTES;
 	int ret = 0, max_bits = 0;
-	bool ecc_error = false;
+	bool ecc_error = false, array_pending = false, ready = false, more;
+	u8 *data;
 
 	if (ops->mode != MTD_OPS_RAW && ops->mode != MTD_OPS_PLACE_OOB &&
 	    ops->mode != MTD_OPS_AUTO_OOB)
@@ -294,14 +523,49 @@ static int nand_read_oob(struct mtd_info *mtd, loff_t from, struct mtd_oob_ops *
 		return -EINVAL;
 	ops->retlen = ops->oobretlen = 0;
 	mutex_lock(&n->lock);
+	n->fast_read = true;
+	if (n->poisoned) {
+		ret = -EIO;
+		goto out;
+	}
 	while (data_left || oob_left) {
 		if (page >= CHIP_BYTES / PAGE_BYTES) {
 			ret = -EINVAL;
 			break;
 		}
-		ret = sn_page(n, page++);
+		if (ready) {
+			ready = false;
+			ret = 0;
+			n->last_page = page;
+		} else {
+			ret = array_pending ? sn_finish_page(n, page) : sn_load_page(n, page);
+			array_pending = false;
+			if (!ret)
+				ret = sn_cache_begin(n, page_buf);
+			if (!ret)
+				ret = sn_cache_finish(n);
+		}
+		if (ret)
+			break;
+		n->pages++;
+		more = page + 1 < CHIP_BYTES / PAGE_BYTES &&
+			(data_left > PAGE_BYTES - off || oob_left > avail - oob_off);
+		if (more) {
+			ret = sn_start_page(n, page + 1);
+			array_pending = !ret;
+			if (!ret && next_buf) {
+				ret = sn_finish_page(n, page + 1);
+				array_pending = false;
+				if (!ret) {
+					ret = sn_cache_begin(n, next_buf);
+					if (!ret)
+						n->overlapped_pages++;
+				}
+				n->last_page = page;
+			}
+		}
 		if (!ret && ops->mode != MTD_OPS_RAW)
-			ret = bch_decode(n);
+			ret = bch_decode_buffer(n, page_buf);
 		else if (!ret)
 			n->raw_pages++;
 		if (ret == -EBADMSG) {
@@ -311,23 +575,49 @@ static int nand_read_oob(struct mtd_info *mtd, loff_t from, struct mtd_oob_ops *
 		if (ret < 0)
 			break;
 		max_bits = max(max_bits, ret);
+		data = page_buf ? page_buf->cpu : n->buf;
 		chunk = min_t(size_t, data_left, PAGE_BYTES - off);
 		if (chunk) {
-			memcpy(ops->datbuf + ops->retlen, n->buf + off, chunk);
+			memcpy(ops->datbuf + ops->retlen, data + off, chunk);
 			ops->retlen += chunk;
 			data_left -= chunk;
 		}
 		chunk = min_t(size_t, oob_left, avail - oob_off);
 		if (chunk) {
 			memcpy(ops->oobbuf + ops->oobretlen,
-			       n->buf + PAGE_BYTES + oob_off +
+			       data + PAGE_BYTES + oob_off +
 			       (ops->mode == MTD_OPS_AUTO_OOB ? 2 : 0), chunk);
 			ops->oobretlen += chunk;
 			oob_left -= chunk;
 		}
+		if (n->dma_active) {
+			ret = sn_cache_finish(n);
+			if (ret)
+				break;
+			swap(page_buf, next_buf);
+			ready = true;
+		}
 		off = oob_off = 0;
-		cond_resched();
+		page++;
+		cond_resched(); /* No NAND cache DMA is active across a voluntary yield. */
 	}
+	/* Drain the independent SPI engine even when BCH failed. A timed-out
+	 * engine is never reused or freed; the caller receives the original error.
+	 */
+	if (n->dma_active) {
+		int endret = sn_cache_finish(n);
+
+		if (endret && ret >= 0)
+			ret = endret;
+	}
+	if (array_pending && !n->poisoned) {
+		int endret = sn_finish_page(n, page + 1);
+
+		if (endret && ret >= 0)
+			ret = endret;
+	}
+out:
+	n->fast_read = false;
 	mutex_unlock(&n->lock);
 	return ret < 0 ? ret : ecc_error ? -EBADMSG : max_bits;
 }
@@ -566,6 +856,7 @@ static int nand_isbad(struct mtd_info *mtd, loff_t pos)
 	int ret;
 
 	mutex_lock(&n->lock);
+	n->fast_read = true;
 	n->bad_queries++;
 	/* MTD partition registration asks about every eraseblock. Read only
 	 * the marker for the usual good block, avoiding a slow full-page sweep.
@@ -591,6 +882,7 @@ static int nand_isbad(struct mtd_info *mtd, loff_t pos)
 out:
 	if (ret == 1)
 		dev_warn_ratelimited(n->dev, "bad/suspect marker block=%u\n", page / 64);
+	n->fast_read = false;
 	mutex_unlock(&n->lock);
 	return ret;
 }
@@ -625,15 +917,99 @@ static ssize_t telemetry_show(struct device *dev, struct device_attribute *attr,
 			n->pages, n->raw_pages, n->bch_sectors, n->corrected, n->failed, n->timeouts,
 			n->bad_queries, n->marker_reads, n->poisoned, n->last_page,
 			n->last_ecc_page, n->last_ecc);
+	len += sysfs_emit_at(buf, len, "read_lanes=%u cached_buffers=%u dma_pages=%llu overlapped_pages=%llu\n",
+			     n->read_width == 2 ? 4 : n->read_width == 1 ? 2 : 1,
+			     !!n->read_buf[0].cpu + !!n->read_buf[1].cpu,
+			     n->dma_pages, n->overlapped_pages);
 	mutex_unlock(&n->lock);
 	return len;
 }
 static DEVICE_ATTR_RO(telemetry);
 
+static int sn_choose_read_width(struct phoebus_nand *n, unsigned int lanes)
+{
+	static const u32 pages[] = { 0, 128, 512, CHIP_BYTES / PAGE_BYTES - 1 };
+	u8 *reference;
+	u8 width;
+	unsigned int i;
+	int ret = 0;
+
+	if (lanes == 1)
+		return 0;
+	if (lanes != 2 && lanes != 4)
+		return -EINVAL;
+	width = lanes == 4 ? 2 : 1;
+	reference = kmalloc(PAGE_BYTES + OOB_BYTES, GFP_KERNEL);
+	if (!reference)
+		return -ENOMEM;
+	for (i = 0; i < ARRAY_SIZE(pages); i++) {
+		n->read_width = 0;
+		ret = sn_page(n, pages[i]);
+		if (ret)
+			break;
+		memcpy(reference, n->buf, PAGE_BYTES + OOB_BYTES);
+		n->read_width = width;
+		ret = sn_cache_read(n, 0, n->buf, PAGE_BYTES + OOB_BYTES);
+		if (ret)
+			break;
+		if (memcmp(reference, n->buf, PAGE_BYTES + OOB_BYTES)) {
+			n->read_width = 0;
+			dev_warn(n->dev, "wide read comparison failed; using single lane\n");
+			break;
+		}
+	}
+	kfree(reference);
+	return ret;
+}
+
+static void sn_alloc_read_buffers(struct phoebus_nand *n)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(n->read_buf); i++) {
+		struct nand_read_buf *buf = &n->read_buf[i];
+
+		buf->cpu = dma_alloc_noncoherent(n->dev, BUF_BYTES, &buf->dma,
+						DMA_BIDIRECTIONAL, GFP_KERNEL);
+		if (!buf->cpu)
+			break;
+		if (!IS_ALIGNED(buf->dma, 32) ||
+		    buf->dma > DMA_ADDRESS_LIMIT - BUF_BYTES) {
+			dma_free_noncoherent(n->dev, BUF_BYTES, buf->cpu, buf->dma,
+					     DMA_BIDIRECTIONAL);
+			buf->cpu = NULL;
+			break;
+		}
+		buf->owner = NAND_BUF_CPU;
+	}
+	if (i != ARRAY_SIZE(n->read_buf))
+		dev_warn(n->dev, "only %u cached read buffers; fallback remains available\n", i);
+}
+
+static void sn_free_buffers(struct phoebus_nand *n)
+{
+	unsigned int i;
+
+	if (n->poisoned || n->dma_active)
+		return;
+	for (i = 0; i < ARRAY_SIZE(n->read_buf); i++)
+		if (n->read_buf[i].cpu && n->read_buf[i].owner != NAND_BUF_CPU) {
+			n->poisoned = true;
+			return;
+		}
+	for (i = 0; i < ARRAY_SIZE(n->read_buf); i++)
+		if (n->read_buf[i].cpu)
+			dma_free_noncoherent(n->dev, BUF_BYTES, n->read_buf[i].cpu,
+					     n->read_buf[i].dma, DMA_BIDIRECTIONAL);
+	if (n->buf)
+		dma_free_coherent(n->dev, BUF_BYTES, n->buf, n->dma);
+}
+
 static int phoebus_nand_probe(struct platform_device *pdev)
 {
 	struct phoebus_nand *n;
-	u8 id[3], config;
+	u8 id[5], config;
+	u32 lanes = 1;
 	int ret;
 
 	n = devm_kzalloc(&pdev->dev, sizeof(*n), GFP_KERNEL);
@@ -658,7 +1034,8 @@ static int phoebus_nand_probe(struct platform_device *pdev)
 		return ret;
 	dev_info(n->dev, "ID=%02x:%02x:%02x SN_CFG=%08x ECC_CFG=%08x\n",
 		 id[0], id[1], id[2], rd(n->sn, SN_CFG), rd(n->ecc, ECC_CFG));
-	if (id[0] != 0xc8 || id[1] != 0x01)
+	if (id[0] != 0xc8 || id[1] != 0x01 ||
+	    id[2] != 0x7f || id[3] != 0x7f || id[4] != 0x7f)
 		return dev_err_probe(n->dev, -ENODEV, "only stock ESMT F50L1G41LB (c8:01) supported\n");
 	ret = sn_feature(n, 0xb0, &config);
 	if (ret)
@@ -671,6 +1048,13 @@ static int phoebus_nand_probe(struct platform_device *pdev)
 	n->buf = dma_alloc_coherent(n->dev, BUF_BYTES, &n->dma, GFP_KERNEL);
 	if (!n->buf)
 		return -ENOMEM;
+	of_property_read_u32(pdev->dev.of_node, "spi-rx-bus-width", &lanes);
+	ret = sn_choose_read_width(n, lanes);
+	if (ret) {
+		sn_free_buffers(n);
+		return ret;
+	}
+	sn_alloc_read_buffers(n);
 	n->mtd = (struct mtd_info) {
 		.name = "spinand", .type = MTD_NANDFLASH,
 		.flags = MTD_CAP_NANDFLASH,
@@ -691,16 +1075,18 @@ static int phoebus_nand_probe(struct platform_device *pdev)
 		/* Registration scans markers and can start BCH DMA. A timeout
 		 * must retain this buffer even when the probe itself fails.
 		 */
-		if (!n->poisoned)
-			dma_free_coherent(n->dev, BUF_BYTES, n->buf, n->dma);
-		else
-			dev_err(n->dev, "registration failed after timeout; DMA buffer retained\n");
+		sn_free_buffers(n);
+		if (n->poisoned)
+			dev_err(n->dev, "registration failed after timeout; DMA buffers retained\n");
 		return ret;
 	}
 	ret = device_create_file(n->dev, &dev_attr_telemetry);
 	if (ret)
 		dev_warn(n->dev, "telemetry unavailable: %d\n", ret);
-	dev_info(n->dev, "128 MiB physical MTD, stock BCH6/tag layout; ALL partitions read-only\n");
+	dev_info(n->dev, "read lanes=%u cached buffers=%u; inherited SPI clock preserved\n",
+		 n->read_width == 2 ? 4 : n->read_width == 1 ? 2 : 1,
+		 !!n->read_buf[0].cpu + !!n->read_buf[1].cpu);
+	dev_info(n->dev, "128 MiB physical MTD, stock BCH6/tag layout; writes scoped to %s; other partitions protected\n", SYSTEM_PARTITION);
 	return 0;
 }
 

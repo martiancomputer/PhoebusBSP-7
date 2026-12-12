@@ -6498,6 +6498,19 @@ void skb_scrub_packet(struct sk_buff *skb, bool xnet)
 	if (!xnet)
 		return;
 
+#if defined(CONFIG_RTK_L34_FLEETCONNTRACK_ENABLE)
+	/* WireGuard uses a cross-network scrub on both encapsulation and
+	 * decapsulation. Its inner FC identity must not survive into an outer
+	 * UDP packet (or vice versa), even after upstream clears skb->_nfct.
+	 * Cloned skbs own separate private pins; release only this skb's pin.
+	 * Same-network scrubs above retain the existing dual-header fallback.
+	 */
+	if (skb->fcIngressData.ct)
+		nf_conntrack_put(&skb->fcIngressData.ct->ct_general);
+	memset(&skb->fcIngressData, 0, sizeof(skb->fcIngressData));
+	skb->stat_ip = 0;
+#endif
+
 	skb->mark = 0;
 	skb_clear_tstamp(skb);
 }

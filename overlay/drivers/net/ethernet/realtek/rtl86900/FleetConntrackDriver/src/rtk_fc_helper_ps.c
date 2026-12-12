@@ -211,6 +211,11 @@ int rtk_fc_ct_session_alive_check(struct nf_conn *ct, bool *alive)
 	if(refcount_read(&ct->ct_general.use)==0){
 		goto DYING;
         }
+	/* A tracked flow must not be published by FC before netfilter has
+	 * confirmed it. Keep other learning entry points under the same rule.
+	 */
+	if (!nf_ct_is_confirmed(ct))
+		goto DYING;
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4,14,0)
 
 #else

@@ -1,0 +1,26 @@
+--- a/iwlist.c
++++ b/iwlist.c
+@@ -818,7 +818,7 @@
+       fprintf(stderr, "              [interface] txpower\n");
+       fprintf(stderr, "              [interface] retries\n");
+       close(skfd);
+-      exit(0);
++      exit(argc > 3 ? 1 : 0);
+     }
+ 
+   /* Frequency list */
+@@ -883,6 +883,14 @@
+ #endif
+ 
+   /* Special cases take two... */
++  /* An unknown single argument has no argv[2]. Report failure instead of
++   * dereferencing NULL. This does not add unsupported scan commands. */
++  if(argc != 3)
++    {
++      fprintf(stderr, "Unsupported iwlist command; use --help.\n");
++      close(skfd);
++      return 1;
++    }
+   /* Frequency list */
+   if((!strncmp(argv[2], "freq", 4)) ||
+      (!strncmp(argv[2], "channel", 7)))

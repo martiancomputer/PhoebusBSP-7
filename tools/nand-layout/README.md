@@ -216,12 +216,16 @@ Require `COMPLETE` before rebooting:
 busybox reboot -f
 ```
 
-If a step fails after formatting, **do not reboot blindly**. The maintenance
-kernel and every input remain in RAM. Inspect the failure. To retry the same
-validated conversion, first unmount `/mnt/system-migrate` if mounted, detach
-only the `system` UBI device using `ubidetach -m 2`, then rerun the preflight.
-Do not detach another mounted filesystem. No Codex session is needed for the
-completed local installer or its readback checks.
+If an unmount, detach or final protected-region check fails after configuration
+sync, run `system-layout-install --resume /tmp/system-layout` in the **same
+maintenance boot**. The installer checks its RAM journal and the signed bundle,
+then retries only unmount, detach and protected-region verification. Resume
+does not format, reattach or re-extract the archive.
+
+If the failure happened earlier, or if the router has already rebooted, the
+journal cannot prove that configuration was restored. Inspect the failure before
+taking any recovery action. Do not retry a completed format to clear a postflight
+error, or detach an active filesystem from the running router.
 
 ## 6. Verify after normal boot
 

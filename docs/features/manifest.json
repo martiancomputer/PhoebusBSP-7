@@ -1,0 +1,1063 @@
+{
+  "schema": 1,
+  "audit_date": "2026-12-06",
+  "hardware_baseline": "1.22",
+  "candidate": "1.34",
+  "candidate_hardware_tested": true,
+  "baseline": "baseline-1.22.json",
+  "required_executables": [
+    "init",
+    "bin/sh",
+    "bin/s6-svscan",
+    "bin/s6-rc",
+    "bin/s6-rc-compile",
+    "sbin/hostapd",
+    "sbin/iptables",
+    "sbin/ip6tables",
+    "sbin/tc",
+    "usr/sbin/mgmtd",
+    "usr/sbin/webd",
+    "usr/sbin/authd",
+    "usr/sbin/statsd",
+    "usr/sbin/configd",
+    "usr/sbin/mgmtctl",
+    "usr/sbin/config-store",
+    "usr/libexec/persistent-tree",
+    "usr/libexec/ssh-config",
+    "usr/libexec/ssh-start",
+    "usr/libexec/power-down",
+    "usr/libexec/ssh-lease-guard",
+    "usr/bin/xpkg",
+    "usr/bin/rpk",
+    "usr/sbin/tailscaled",
+    "usr/bin/tailscale",
+    "usr/bin/wg",
+    "usr/sbin/ip-full",
+    "usr/sbin/pppd",
+    "usr/sbin/dhcpcd",
+    "usr/sbin/radvd",
+    "usr/sbin/ubinfo",
+    "usr/sbin/mtdinfo",
+    "usr/sbin/rtk-fc",
+    "usr/sbin/gpioctl",
+    "usr/sbin/gpio-daemon",
+    "usr/sbin/ssh-reload",
+    "usr/sbin/service-reload",
+    "usr/sbin/powerctl",
+    "usr/sbin/storage-writes",
+    "usr/bin/sys-check",
+    "usr/bin/sys-diag"
+  ],
+  "features": [
+    {
+      "id": "boot-s6",
+      "implementation": "implemented",
+      "hardware": "partial",
+      "entrypoints": [
+        "sdk/rootfs/init"
+      ],
+      "scope": "s6 supervision, phased startup and console recovery",
+      "gaps": [
+        "1.26 completed confirmed offline replay and the service bundle; broad failure-injection acceptance remains"
+      ],
+      "staged_entrypoints": [
+        "init",
+        "bin/s6-svscan",
+        "bin/s6-rc"
+      ]
+    },
+    {
+      "id": "base-network",
+      "implementation": "implemented",
+      "hardware": "partial",
+      "entrypoints": [
+        "sdk/rootfs/etc/s6/scripts/network-up"
+      ],
+      "scope": "WAN/LAN bridge, MAC provisioning, Linux conntrack policy",
+      "gaps": [
+        "Full routing/isolation matrix and data-less boot acceptance remain"
+      ],
+      "staged_entrypoints": [
+        "etc/s6/scripts/network-up"
+      ]
+    },
+    {
+      "id": "wan",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/management/network.c"
+      ],
+      "scope": "DHCP/static/PPPoE WAN and VLAN selection",
+      "gaps": [
+        "Each WAN mode, VLAN change and rollback needs target acceptance"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/mgmtd",
+        "usr/sbin/webd"
+      ]
+    },
+    {
+      "id": "ipv6",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/management/network.c"
+      ],
+      "scope": "DHCPv6/static IPv6 and RA adapters",
+      "gaps": [
+        "RA requires delegated prefix; restricted Home policy requires IPv6 disabled"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/mgmtd",
+        "usr/sbin/webd"
+      ]
+    },
+    {
+      "id": "firewall",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/management/policy.c"
+      ],
+      "scope": "NAT, stateful guard, forwarding, device rules and DNAT",
+      "gaps": [
+        "IPv4/IPv6 and offloaded existing-flow isolation not fully accepted"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/mgmtd",
+        "usr/sbin/webd"
+      ]
+    },
+    {
+      "id": "wifi-basic",
+      "implementation": "implemented",
+      "hardware": "partial",
+      "entrypoints": [
+        "sdk/management/wireless.c"
+      ],
+      "scope": "SSID/security/PSK, radio channel/width/power",
+      "gaps": [
+        "1.22 AP and IoT AP startup verified; radio/security matrix remains"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/mgmtd",
+        "usr/sbin/webd"
+      ]
+    },
+    {
+      "id": "wifi-zones",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/management/wireless.c"
+      ],
+      "scope": "Home/IoT/Guest bridges and BSS declarations",
+      "gaps": [
+        "multi_bss_capacity unknown and isolated_zones_verified false"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/mgmtd",
+        "usr/sbin/webd"
+      ]
+    },
+    {
+      "id": "wifi-acs-dfs",
+      "implementation": "partial",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/rootfs/etc/s6/scripts/wifi-acs",
+        "tools/build-userspace.sh",
+        "sdk/management/wireless.c"
+      ],
+      "scope": "Automatic channel selection and DFS/CAC",
+      "gaps": [
+        "Background ACS calls iwlist scan, but the packaged vendor iwlist has no scan command and exits 1 before any scan ioctl; scan-capable backend, result parser, width/policy coordination and target validation required; web ACS/CAC controls remain gated"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/mgmtd",
+        "usr/sbin/webd"
+      ]
+    },
+    {
+      "id": "physical-trunks",
+      "implementation": "missing",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/management/README.md"
+      ],
+      "scope": "Physical LAN VLAN reassignment/trunks",
+      "gaps": [
+        "Requires verified switch port-assignment adapter"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/mgmtd",
+        "usr/sbin/webd"
+      ]
+    },
+    {
+      "id": "wifi-wps",
+      "implementation": "excluded",
+      "hardware": "not-applicable",
+      "entrypoints": [
+        "sdk/docs/userspace.md"
+      ],
+      "scope": "WPS protocol",
+      "gaps": [
+        "Deliberately not built; must not mistake exclusion for regression"
+      ],
+      "staged_entrypoints": []
+    },
+    {
+      "id": "wireguard",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/management/vpn.c"
+      ],
+      "scope": "Strict profile import, peers and per-device routing",
+      "gaps": [
+        "Target handshake, kill switch and DNS/IPv6 leak tests remain"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/mgmtd",
+        "usr/sbin/webd"
+      ]
+    },
+    {
+      "id": "vpn-policy",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/management/policy.c"
+      ],
+      "scope": "Per-device VPN egress, policy routing and fail-closed rules",
+      "gaps": [
+        "Namespace tests are not ASIC/target acceptance"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/mgmtd",
+        "usr/sbin/webd"
+      ]
+    },
+    {
+      "id": "tailscale",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/management/tailscale.c"
+      ],
+      "scope": "LocalAPI login/status/logout/stop and exit node",
+      "gaps": [
+        "No account-wide Admin API mutations; keys persistent in production"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/mgmtd",
+        "usr/sbin/webd"
+      ]
+    },
+    {
+      "id": "sqm",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/management/network.c"
+      ],
+      "scope": "CAKE configuration through tc",
+      "gaps": [
+        "Opt-in; target throughput, latency and offload interactions remain"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/mgmtd",
+        "usr/sbin/webd"
+      ]
+    },
+    {
+      "id": "telemetry",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/management/server.c"
+      ],
+      "scope": "CPU/memory/interface telemetry and bounded SSE",
+      "gaps": [
+        "Offloaded netdev counters may differ; no invented correction"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/mgmtd",
+        "usr/sbin/webd"
+      ]
+    },
+    {
+      "id": "management-auth",
+      "implementation": "implemented",
+      "hardware": "partial",
+      "entrypoints": [
+        "sdk/management/auth.c"
+      ],
+      "scope": "Argon2id login, 900-second absolute sessions and bounded KDF",
+      "gaps": [
+        "Target RSS/load/browser concurrency acceptance remains"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/mgmtd",
+        "usr/sbin/webd"
+      ]
+    },
+    {
+      "id": "management-https",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/management/web.c"
+      ],
+      "scope": "LAN-only HTTPS, exact routes, session/origin checks",
+      "gaps": [
+        "Self-signed certificate; no automatic production trust enrollment"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/mgmtd",
+        "usr/sbin/webd"
+      ]
+    },
+    {
+      "id": "management-config",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/management/settings.c"
+      ],
+      "scope": "Typed configuration with revisions/idempotency/90-second rollback",
+      "gaps": [
+        "Power-cut and crash matrix across all adapters remains"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/mgmtd",
+        "usr/sbin/webd"
+      ]
+    },
+    {
+      "id": "password-change",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/management/web.c"
+      ],
+      "scope": "Authenticated password replacement",
+      "gaps": [
+        "Implemented for persistent configuration; RAM profile still returns 503. Older unconditional README 503 claim is stale"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/mgmtd",
+        "usr/sbin/webd"
+      ]
+    },
+    {
+      "id": "ui-six-tabs",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/management/ui/admin.js"
+      ],
+      "scope": "Dashboard/network/Wi-Fi/VPN/admin UI",
+      "gaps": [
+        "Stale static labels and incomplete adapter controls remain"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/mgmtd",
+        "usr/sbin/webd"
+      ]
+    },
+    {
+      "id": "ui-packages",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/xpkg/transaction.c"
+      ],
+      "scope": "Signed immutable full UI bundle selection with base fallback",
+      "gaps": [
+        "Browser upgrade/revert/asset-consistency target matrix remains"
+      ],
+      "staged_entrypoints": [
+        "usr/bin/xpkg",
+        "usr/bin/rpk"
+      ]
+    },
+    {
+      "id": "logs-api",
+      "implementation": "stub",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/management/inventory.c"
+      ],
+      "scope": "Redacted paginated journal API",
+      "gaps": [
+        "Inventory explicitly says journal adapter not implemented"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/mgmtd",
+        "usr/sbin/webd"
+      ]
+    },
+    {
+      "id": "backup-export",
+      "implementation": "partial",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/management/ui/admin.js"
+      ],
+      "scope": "Public/redacted UI configuration export",
+      "gaps": [
+        "Not a full durable secret-bearing disaster-recovery backup"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/mgmtd",
+        "usr/sbin/webd"
+      ]
+    },
+    {
+      "id": "bulk-restore",
+      "implementation": "gated",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/management/ui/admin.js"
+      ],
+      "scope": "Configuration restore",
+      "gaps": [
+        "UI action disabled pending verified recovery adapter"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/mgmtd",
+        "usr/sbin/webd"
+      ]
+    },
+    {
+      "id": "web-reboot",
+      "implementation": "gated",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/management/ui/admin.js"
+      ],
+      "scope": "Authenticated reboot UI",
+      "gaps": [
+        "reboot-demo action disabled; powerctl CLI exists"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/mgmtd",
+        "usr/sbin/webd"
+      ]
+    },
+    {
+      "id": "webshell",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/management/terminal.c"
+      ],
+      "scope": "Disabled-by-default isolated non-root PTY",
+      "gaps": [
+        "Physical isolation/resource and lifecycle tests remain"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/mgmtd",
+        "usr/sbin/webd"
+      ]
+    },
+    {
+      "id": "ssh-lease",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/management/lease-guard.c"
+      ],
+      "scope": "Time/key-bound SSH ports and session termination",
+      "gaps": [
+        "All expiry/restart/cgroup target cases remain"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/mgmtd",
+        "usr/sbin/webd"
+      ]
+    },
+    {
+      "id": "ssh-production",
+      "implementation": "implemented",
+      "hardware": "partial",
+      "entrypoints": [
+        "sdk/rootfs/usr/libexec/ssh-start"
+      ],
+      "scope": "Persistent host/user keys, typed config and hybrid KEX",
+      "gaps": [
+        "1.22 existing-key/host-key/ML-KEM verified; full reload/failure matrix remains"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/ssh-reload",
+        "usr/libexec/ssh-start"
+      ]
+    },
+    {
+      "id": "gpio-leds",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/gpio/daemon.c"
+      ],
+      "scope": "Native LED daemon/control and mode settings",
+      "gaps": [
+        "Button reassignment and breathing support remain capability gated"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/gpio-daemon",
+        "usr/sbin/gpioctl"
+      ]
+    },
+    {
+      "id": "system-admin",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/management/administration.c"
+      ],
+      "scope": "Hostname/timezone/NTP and optional-service controls",
+      "gaps": [
+        "Persistent CLI and browser lifecycle matrix remains"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/mgmtd",
+        "usr/sbin/webd"
+      ]
+    },
+    {
+      "id": "diagnostics",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/management/administration.c"
+      ],
+      "scope": "Bounded allowlisted ping/trace/DNS diagnostics",
+      "gaps": [
+        "Not an arbitrary privileged shell API"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/mgmtd",
+        "usr/sbin/webd"
+      ]
+    },
+    {
+      "id": "persistence",
+      "implementation": "implemented",
+      "hardware": "partial",
+      "entrypoints": [
+        "sdk/rootfs/persistent-tree.c"
+      ],
+      "scope": "Schema2 etc/home/root persistence and three-way defaults merge",
+      "gaps": [
+        "Upgrade preserved known files; exhaustive and power-cut matrix remains"
+      ],
+      "staged_entrypoints": [
+        "usr/libexec/persistent-tree",
+        "usr/libexec/persistent-config"
+      ]
+    },
+    {
+      "id": "persistent-services",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/rootfs/usr/sbin/service-reload"
+      ],
+      "scope": "Validated persistent s6 edits and immutable recovery defaults",
+      "gaps": [
+        "Conflicts/recovery and custom-service restart matrix remains"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/service-reload"
+      ]
+    },
+    {
+      "id": "shutdown",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/rootfs/usr/libexec/power-down"
+      ],
+      "scope": "Ordered supervision stop, sync/unmount and powerctl",
+      "gaps": [
+        "Repeated clean and abrupt restart endurance remains"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/powerctl",
+        "usr/libexec/power-down"
+      ]
+    },
+    {
+      "id": "storage-diagnostics",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "tools/build-mtd-tools.sh"
+      ],
+      "scope": "ubinfo/mtdinfo and storage-writes diagnostics",
+      "gaps": [
+        "ubinfo staged closes tooling omission; target acceptance not inferred"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/ubinfo",
+        "usr/sbin/mtdinfo",
+        "usr/sbin/storage-writes"
+      ]
+    },
+    {
+      "id": "xpkg-cli",
+      "implementation": "implemented",
+      "hardware": "partial",
+      "entrypoints": [
+        "sdk/xpkg/main.c"
+      ],
+      "scope": "Install/query/remove/rollback/repo/trust CLI",
+      "gaps": [
+        "Native signed firmware and three-package activation/execution tested, including UID 1000 after reboot; remaining command/UI and service matrix remains"
+      ],
+      "staged_entrypoints": [
+        "usr/bin/xpkg",
+        "usr/bin/rpk"
+      ]
+    },
+    {
+      "id": "xpkg-auth",
+      "implementation": "implemented",
+      "hardware": "partial",
+      "entrypoints": [
+        "sdk/xpkg/trust.c"
+      ],
+      "scope": "Ed25519 role-separated trust, snapshots and revocation",
+      "gaps": [
+        "Native signed firmware accepted on device; signature/replay/fault negatives tested on host"
+      ],
+      "staged_entrypoints": [
+        "usr/bin/xpkg",
+        "usr/bin/rpk"
+      ]
+    },
+    {
+      "id": "xpkg-persistence",
+      "implementation": "implemented",
+      "hardware": "partial",
+      "entrypoints": [
+        "sdk/xpkg/ram.c"
+      ],
+      "scope": "UBIFS store/generation binding and persistent security state",
+      "gaps": [
+        "Three installed packages and configuration/key records retained across native firmware update; interrupted writes and full package-service matrix remain"
+      ],
+      "staged_entrypoints": [
+        "usr/bin/xpkg",
+        "usr/bin/rpk"
+      ]
+    },
+    {
+      "id": "xpkg-generations",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/xpkg/transaction.c"
+      ],
+      "scope": "Immutable generations, atomic activation, previous rollback and GC",
+      "gaps": [
+        "No firmware-target generation staging/early-ABI binding yet"
+      ],
+      "staged_entrypoints": [
+        "usr/bin/xpkg",
+        "usr/bin/rpk"
+      ]
+    },
+    {
+      "id": "xpkg-ephemeral",
+      "implementation": "partial",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/xpkg/main.c"
+      ],
+      "scope": "24MiB RAM trial workspace",
+      "gaps": [
+        "--ephemeral currently discarded; persistent marker selects UBIFS even for -Se"
+      ],
+      "staged_entrypoints": [
+        "usr/bin/xpkg",
+        "usr/bin/rpk"
+      ]
+    },
+    {
+      "id": "xpkg-modules",
+      "implementation": "missing",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/xpkg/transaction.c"
+      ],
+      "scope": "Persistent exact-kernel module packages and depmod",
+      "gaps": [
+        "abi_check rejects kernel/module metadata; no merged module-index generation",
+        "Base-image staging also omits some configured optional modules; modularizing more features requires complete module/dependency/autoload provisioning"
+      ],
+      "staged_entrypoints": [
+        "usr/bin/xpkg",
+        "usr/bin/rpk"
+      ]
+    },
+    {
+      "id": "xpkg-single-write",
+      "implementation": "missing",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/xpkg/transaction.c"
+      ],
+      "scope": "Single-write verified package install on NAND",
+      "gaps": [
+        "copy_bounded caches full archive before extraction; not direct streaming"
+      ],
+      "staged_entrypoints": [
+        "usr/bin/xpkg",
+        "usr/bin/rpk"
+      ]
+    },
+    {
+      "id": "xpkg-space-floor",
+      "implementation": "partial",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/xpkg/transaction.c"
+      ],
+      "scope": "Measured 6MiB persistent headroom and peak admission",
+      "gaps": [
+        "Current checks cover archive/expanded bytes but no reserved 6MiB UBIFS floor"
+      ],
+      "staged_entrypoints": [
+        "usr/bin/xpkg",
+        "usr/bin/rpk"
+      ]
+    },
+    {
+      "id": "xpkg-configs",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/xpkg/config.c"
+      ],
+      "scope": "Backup config .pacnew/.pacsave semantics",
+      "gaps": [
+        "Mutable config rollback/reboot tests remain"
+      ],
+      "staged_entrypoints": [
+        "usr/bin/xpkg",
+        "usr/bin/rpk"
+      ]
+    },
+    {
+      "id": "xpkg-services",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/xpkg/services.c"
+      ],
+      "scope": "Restricted service manifests and active-generation execution",
+      "gaps": [
+        "On-target dependency/lifecycle and data-less boot tests remain"
+      ],
+      "staged_entrypoints": [
+        "usr/bin/xpkg",
+        "usr/bin/rpk"
+      ]
+    },
+    {
+      "id": "xpkg-elf",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/xpkg/elf.c"
+      ],
+      "scope": "MIPS ABI/interpreter and contained RUNPATH validation",
+      "gaps": [
+        "Projected symlink $ORIGIN loader acceptance remains"
+      ],
+      "staged_entrypoints": [
+        "usr/bin/xpkg",
+        "usr/bin/rpk"
+      ]
+    },
+    {
+      "id": "xpkg-solver",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/xpkg/planner.c"
+      ],
+      "scope": "Dependencies/provides/conflicts/groups/reasons and orphan removal",
+      "gaps": [
+        "Bounded catalog; snapshot-wide downloads rather than lazy selection"
+      ],
+      "staged_entrypoints": [
+        "usr/bin/xpkg",
+        "usr/bin/rpk"
+      ]
+    },
+    {
+      "id": "xpkg-firmware",
+      "implementation": "implemented",
+      "hardware": "partial",
+      "entrypoints": [
+        "sdk/xpkg/main.c",
+        "sdk/xpkg/firmware.c"
+      ],
+      "scope": "Native signed firmware install",
+      "gaps": [
+        "1.32 native signed update/readback/clean reboot and 242-record preservation passed; physical interrupted-update recovery and package-generation ABI coordination remain"
+      ],
+      "candidate_1_23": "stub",
+      "staged_entrypoints": [
+        "usr/bin/xpkg",
+        "usr/bin/rpk"
+      ]
+    },
+    {
+      "id": "firmware-preflight",
+      "implementation": "implemented",
+      "hardware": "partial",
+      "entrypoints": [
+        "sdk/xpkg/firmware.c",
+        "sdk/xpkg/firmware-metadata.c",
+        "sdk/xpkg/firmware-check.c"
+      ],
+      "scope": "Signed manifest/device/hash/image-format verification",
+      "gaps": [
+        "Board/device/calibration/ABI, signature, CRC, SHA and dynamic UBI target checks implemented; broader firmware/package compatibility matrix remains"
+      ],
+      "staged_entrypoints": [
+        "usr/bin/xpkg",
+        "usr/bin/rpk"
+      ]
+    },
+    {
+      "id": "nand-unified",
+      "implementation": "implemented",
+      "hardware": "partial",
+      "entrypoints": [
+        "overlay/drivers/mtd/rtl9607c-spinand-ro.c"
+      ],
+      "scope": "Protected boot/env and single UBI kernel/rootdata layout",
+      "gaps": [
+        "Actual 48MiB kernel differs from original 32MiB spec; use queried capacity"
+      ],
+      "staged_entrypoints": []
+    },
+    {
+      "id": "nand-full-page",
+      "implementation": "implemented",
+      "hardware": "partial",
+      "entrypoints": [
+        "tools/nand-layout/README.md"
+      ],
+      "scope": "U-Boot full-page main-plus-OOB DMA reads (separate U-Boot repository)",
+      "gaps": [
+        "U-Boot 1.12 installed, cold-booted with 256 MiB and loaded the CRC-verified kernel; PIO/DMA CRC equality and 16.46s to 5.95s stockload measured; existing CLI reset failure remains"
+      ],
+      "staged_entrypoints": [],
+      "external_entrypoint": "U-Boot: drivers/mtd/rtl9607c-spinand-ro.c"
+    },
+    {
+      "id": "nand-preloader-ecc",
+      "implementation": "unresolved",
+      "hardware": "unverified",
+      "entrypoints": [
+        "overlay/drivers/mtd/rtl9607c-spinand-ro.c"
+      ],
+      "scope": "Protected-region BCH interpretation",
+      "gaps": [
+        "Matching readback hashes do not establish ECC-clean preloader pages"
+      ],
+      "staged_entrypoints": []
+    },
+    {
+      "id": "migration",
+      "implementation": "implemented",
+      "hardware": "partial",
+      "entrypoints": [
+        "tools/nand-layout/install.sh"
+      ],
+      "scope": "Signed one-time unified-layout migration",
+      "gaps": [
+        "Not routine update; detach/resume issue acceptance tracked separately"
+      ],
+      "staged_entrypoints": []
+    },
+    {
+      "id": "fastmap",
+      "implementation": "implemented",
+      "hardware": "partial",
+      "entrypoints": [
+        "overlay/arch/mips/rtl9607c/ubi-bootargs.h"
+      ],
+      "scope": "Linux Fastmap short-form boot argument handling",
+      "gaps": [
+        "Both attachments observed fastmap; ten-cycle lifecycle gate remains"
+      ],
+      "staged_entrypoints": []
+    },
+    {
+      "id": "uart",
+      "implementation": "implemented",
+      "hardware": "verified",
+      "entrypoints": [
+        "overlay/drivers/tty/serial/8250/8250_of.c"
+      ],
+      "scope": "RTL9607C divisor and supported-rate console handoff",
+      "gaps": [
+        "1.22 115200/921600 boot and 3x64KiB each way error-free; not every rate tested"
+      ],
+      "staged_entrypoints": [
+        "etc/s6/sv/getty-console/run"
+      ]
+    },
+    {
+      "id": "uart-rx",
+      "implementation": "implemented",
+      "hardware": "verified",
+      "entrypoints": [
+        "sdk/rootfs/etc/s6/sv/getty-console/run"
+      ],
+      "scope": "High-rate trigger and online-CPU IRQ affinity policy",
+      "gaps": [
+        "CPU override/disable supported; target proof limited to tested setup"
+      ],
+      "staged_entrypoints": [
+        "etc/s6/sv/getty-console/run"
+      ]
+    },
+    {
+      "id": "fc-modes",
+      "implementation": "implemented",
+      "hardware": "partial",
+      "entrypoints": [
+        "sdk/rootfs/usr/sbin/rtk-fc"
+      ],
+      "scope": "HW/SW acceleration and fallback modes",
+      "gaps": [
+        "1.22 mode1 observed; safe invalidation flag false, throughput matrix remains"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/rtk-fc"
+      ]
+    },
+    {
+      "id": "fc-conntrack",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/vendor/realtek-net/rtl86900/FleetConntrackDriver/src/rtk_fc_helper_ps.c"
+      ],
+      "scope": "Confirmed-only FC conntrack ownership",
+      "gaps": [
+        "1.23 built only; 104 source regression cases passed; hardware learning/throughput pending"
+      ],
+      "staged_entrypoints": []
+    },
+    {
+      "id": "cpufreq",
+      "implementation": "implemented",
+      "hardware": "unverified",
+      "entrypoints": [
+        "docs/cpufreq-lx-timing.md"
+      ],
+      "scope": "Shared-policy CPUFreq/LX timing and manual OPP transitions",
+      "gaps": [
+        "Userspace default; automatic governors/thermal stability/transition correctness not accepted"
+      ],
+      "staged_entrypoints": []
+    },
+    {
+      "id": "cpuidle",
+      "implementation": "excluded",
+      "hardware": "not-applicable",
+      "entrypoints": [
+        "configs/rtl9607c.config"
+      ],
+      "scope": "CPU idle subsystem",
+      "gaps": [
+        "CONFIG_CPU_IDLE disabled; not accidentally removed by 1.23"
+      ],
+      "staged_entrypoints": []
+    },
+    {
+      "id": "radio-calibration",
+      "implementation": "implemented",
+      "hardware": "partial",
+      "entrypoints": [
+        "tools/embed-radio-calibration.py"
+      ],
+      "scope": "Compiled device-specific RF calibration",
+      "gaps": [
+        "Carry identity through updates; no generic cross-device image claim"
+      ],
+      "staged_entrypoints": []
+    },
+    {
+      "id": "firmware-recovery",
+      "implementation": "partial",
+      "hardware": "unverified",
+      "entrypoints": [
+        "tools/nand-layout/README.md"
+      ],
+      "scope": "Independent U-Boot/TFTP recovery",
+      "gaps": [
+        "Interrupted static-volume update recovery must be demonstrated; no automatic rollback"
+      ],
+      "staged_entrypoints": []
+    },
+    {
+      "id": "secure-boot",
+      "implementation": "missing",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/xpkg/README.md"
+      ],
+      "scope": "Device-root-of-trust secure boot",
+      "gaps": [
+        "Package signatures do not prevent privileged serial/U-Boot bypass"
+      ],
+      "staged_entrypoints": [
+        "usr/bin/xpkg",
+        "usr/bin/rpk"
+      ]
+    },
+    {
+      "id": "performance-gates",
+      "implementation": "unverified",
+      "hardware": "unverified",
+      "entrypoints": [
+        "sdk/management/docs/constraint.md"
+      ],
+      "scope": "Target RAM/RSS/CPU/forwarding and parser/security acceptance",
+      "gaps": [
+        "Build/host tests do not satisfy device benchmarks or long-term stability"
+      ],
+      "staged_entrypoints": [
+        "usr/sbin/mgmtd",
+        "usr/sbin/webd"
+      ]
+    },
+    {
+      "id": "optional-package-catalog",
+      "implementation": "partial",
+      "hardware": "unverified",
+      "entrypoints": [
+        "tools/build-rpk-catalog.sh"
+      ],
+      "scope": "427 proposed catalog candidates versus actual signed builds",
+      "gaps": [
+        "Only jq, ethtool and iperf3 have recipes in the initial builder; catalog proposals are not preinstalled packages or validated target ports"
+      ],
+      "staged_entrypoints": []
+    }
+  ],
+  "staging_note": "Baseline 1.22 remains the preservation gate. Installed 1.32 reclaims 3112 KiB in a normal boot; kmemleak-on manual scan, runtime/export retention, signed upgrade and 242-record preservation were checked. Broader feature-specific gates remain listed."
+}
