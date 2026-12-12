@@ -38,19 +38,30 @@ def mock():
             # that queries iptables mid-stream cannot acquire the same lock.
             payload = sys.stdin.read()
             assert payload.startswith('*filter\n') and payload.endswith('COMMIT\n')
-            assert f'-A PHOEBUS_SSH{family} -i wan0 -j DROP' in payload
-            assert f'-A PHOEBUS_SSH{family} -i lan0 -s ' in payload
-            if state.get(family):
-                assert f'-D INPUT -p tcp --dport 22 -j PHOEBUS_SSH{family}' in payload
-            state[family] = True
-            event['payload'] = payload
             result = 0
-        elif args[2:] == ['-S']:
+            if '*nat\n' in payload:
+                assert ':INPUT DROP ' in payload and ':FORWARD DROP ' in payload
+                assert '-A POSTROUTING -o wan0 -j MASQUERADE' in payload
+                state[family] = False
+                if os.environ.get('FW_TEST_FAIL_NAT') == '1':
+                    result = 5
+            elif 'PHOEBUS_SSH' in payload:
+                assert f'-A PHOEBUS_SSH{family} -i wan0 -j DROP' in payload
+                assert f'-A PHOEBUS_SSH{family} -i lan0 -s ' in payload
+                assert f'-I INPUT 1 -p tcp --dport 20001 -j PHOEBUS_SSH{family}' in payload
+                if state.get(family):
+                    assert f'-D INPUT -p tcp --dport 20001 -j PHOEBUS_SSH{family}' in payload
+                state[family] = True
+            else:
+                assert state.get(family) and '--noflush' in args
+                assert '-A INPUT -i lan0 -j ACCEPT' in payload
+            event['payload'] = payload
+        elif args[2:] == ['-S', 'INPUT']:
             if os.environ.get('FW_TEST_FAIL_LIST') == '1':
                 result = 4
             else:
                 if state.get(family):
-                    print(f'-N PHOEBUS_SSH{family}')
+                    print(f'-A INPUT -p tcp --dport 20001 -j PHOEBUS_SSH{family}')
                 result = 0
         elif '-C' in args:
             if 'INPUT' in args:
@@ -86,15 +97,23 @@ def main():
             (binaries / command).symlink_to(Path(__file__).resolve())
         sysctl = directory / 'sysctl'
         (sysctl / 'net/ipv4/conf/all').mkdir(parents=True)
+        # Test the production policy with its validated config helper stubbed.
+        policy = directory / 'ssh-policy'
+        helper = binaries / 'ssh-config'
+        helper.write_text('#!/bin/sh\ncase "$1" in --lan) echo lan0;; --port) echo 20001;; *) exit 1;; esac\n')
+        helper.chmod(0o700)
+        policy.write_text((scripts/'ssh-policy').read_text().replace('/usr/libexec/ssh-config',str(helper))
+                          .replace('/usr/libexec/guard-firewall',str(directory/'no-guard'))
+                          .replace('/etc/ssh-policy.conf',str(directory/'no-tailnet')))
         env = dict(os.environ, PATH=str(binaries) + ':' + os.environ['PATH'],
                    PHOEBUS_FIREWALL_COMMON=str(scripts / 'firewall-lock'),
                    PHOEBUS_FIREWALL_LOCK=str(directory / 'policy.lock'),
-                   PHOEBUS_SSH_POLICY=str(scripts / 'ssh-policy'),
+                   PHOEBUS_SSH_POLICY=str(policy),
                    PHOEBUS_SYSCTL_ROOT=str(sysctl), FW_TEST_DIR=temporary,
                    LAN_IFACE='lan0', WAN_IFACE='wan0')
         env.pop('PHOEBUS_FIREWALL_LOCKED', None)
         def launch(script, owner, **extra):
-            return subprocess.Popen(['sh', str(scripts / script)], env=dict(env, FW_TEST_OWNER=owner, **extra),
+            return subprocess.Popen(['sh', str(policy if script=='ssh-policy' else scripts / script)], env=dict(env, FW_TEST_OWNER=owner, **extra),
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
         with (directory / 'policy.lock').open('a+') as lock:
@@ -110,7 +129,7 @@ def main():
         events = [json.loads(line) for line in (directory / 'events.jsonl').read_text().splitlines()]
         owners = [owner for owner, _ in itertools.groupby(event['owner'] for event in events)]
         assert len(owners) == 3 and set(owners) == {'nat', 'ssh-a', 'ssh-b'}, owners
-        assert any('MASQUERADE' in event['args'] for event in events)
+        assert any('MASQUERADE' in event.get('payload','') for event in events)
         assert not any('-t' in event['args'] and 'mangle' in event['args'] and '-F' in event['args'] for event in events)
 
         with (directory / 'xtables.lock').open('a+') as lock:

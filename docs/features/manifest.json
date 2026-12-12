@@ -5,6 +5,11 @@
   "candidate": "1.34",
   "candidate_hardware_tested": true,
   "baseline": "baseline-1.22.json",
+  "board_disabled_kconfig": [
+    "CONFIG_GPON_FEATURE", "CONFIG_EPON_FEATURE", "CONFIG_COMMON_RT_PONMISC",
+    "CONFIG_FIBER_FEATURE", "CONFIG_FIBER_SPEED_AUTO", "CONFIG_FIBER_DETECT_SD",
+    "CONFIG_FIBER_MODULE_LOSS", "CONFIG_PON_LED_PROFILE_DEMO_RTL9607"
+  ],
   "required_executables": [
     "init",
     "bin/sh",

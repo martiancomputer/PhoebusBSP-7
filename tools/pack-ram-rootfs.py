@@ -24,6 +24,7 @@ if src == out or out in src.parents or src in out.parents:
 if not (src/'init').is_file() or not args.rescue.is_file():
     raise SystemExit('Missing stage-two init or static rescue executable')
 # A packed image must contain modules for its kernel, not an older staging build.
+subprocess.run([sys.executable, str(Path(__file__).with_name('check-adguard.py')),str(src)],check=True)
 release_file = src / 'etc/kernel-release'
 if not release_file.is_file():
     raise SystemExit('Missing kernel release identity; rebuild/install target modules')

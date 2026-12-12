@@ -60,7 +60,13 @@ def check(root, config, manifest, baseline):
         except (OSError, ValueError):
             errors.append('required executable missing or invalid: ' + name)
     actual = dict(re.findall(r'^(CONFIG_[A-Z0-9_]+)=(y|m)$', config.read_text(), re.M))
+    disabled = set(manifest.get('board_disabled_kconfig', []))
+    for symbol in disabled:
+        if symbol in actual:
+            errors.append(f'Unexpected board feature enabled: {symbol}')
     for symbol, before in baseline['kconfig_enabled'].items():
+        if symbol in disabled:
+            continue
         after = actual.get(symbol, 'n')
         if after != before and not (before == 'm' and after == 'y'):
             errors.append(f'Kconfig regression: {symbol} {before} -> {after}')
@@ -84,7 +90,7 @@ def main():
         return 1
     print(f"PASS: {len(baseline['regular_files'])} baseline files, "
           f"{len(manifest['required_executables'])} executable entrypoints and "
-          f"{len(baseline['kconfig_enabled'])} enabled Kconfig symbols preserved "
+          f"{len(set(baseline['kconfig_enabled']) - set(manifest.get('board_disabled_kconfig', [])))} enabled Kconfig symbols preserved "
           f"from {baseline['release']}; hardware acceptance remains separate")
     return 0
 

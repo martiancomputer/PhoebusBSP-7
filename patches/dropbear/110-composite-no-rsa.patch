@@ -1,0 +1,155 @@
+--- a/src/default_options.h
++++ b/src/default_options.h
+@@ -135,7 +135,7 @@
+  * RSA is recommended.
+  *
+  * See: RSA_PRIV_FILENAME and DSS_PRIV_FILENAME */
+-#define DROPBEAR_RSA 1
++#define DROPBEAR_RSA 0
+ /* Newer SSH implementations use SHA256 for RSA signatures. SHA1
+  * support is required to communicate with some older implementations.
+  * It is disabled by default. */
+--- a/src/sysoptions.h
++++ b/src/sysoptions.h
+@@ -229,8 +229,8 @@
+ #define DROPBEAR_PQHYBRID (DROPBEAR_SNTRUP761 || DROPBEAR_MLKEM768)
+ #define DROPBEAR_CURVE25519_DEP (DROPBEAR_CURVE25519 || DROPBEAR_PQHYBRID)
+ 
+-/* Dropbear only uses server-sig-algs, only needed if we have rsa-sha256 pubkey auth */
+-#define DROPBEAR_EXT_INFO ((DROPBEAR_RSA_SHA256) \
++/* Advertise server-sig-algs for composite client authentication. */
++#define DROPBEAR_EXT_INFO ((DROPBEAR_SVR_PUBKEY_AUTH) \
+ 		&& ((DROPBEAR_CLI_PUBKEY_AUTH) || (DROPBEAR_SVR_PUBKEY_AUTH)))
+ 
+ /* roughly 2x 521 bits */
+--- a/src/svr-kex.c
++++ b/src/svr-kex.c
+@@ -289,7 +289,14 @@
+ 	buf_putint(ses.writepayload, 1);
+ 
+ 	buf_putstring(ses.writepayload, SSH_SERVER_SIG_ALGS, strlen(SSH_SERVER_SIG_ALGS));
+-	buf_put_algolist_all(ses.writepayload, sigalgs, 1);
++	/* Composite is a user signature, never a server host-key algorithm. */
++	buffer *list = buf_new(4096);
++	buf_put_algolist_all(list, sigalgs, 1);
++	const char *extra = ",ssh-mldsa44-ed25519";
++	buf_putint(ses.writepayload, list->len - 4 + strlen(extra));
++	buf_putbytes(ses.writepayload, list->data + 4, list->len - 4);
++	buf_putbytes(ses.writepayload, (const unsigned char *)extra, strlen(extra));
++	buf_free(list);
+ 	
+ 	encrypt_packet();
+ 
+--- a/src/svr-authpubkey.c
++++ b/src/svr-authpubkey.c
+@@ -74,6 +74,7 @@
+  * 2786 bytes.
+  * An addition limit DROPBEAR_MAX_LINE_LENGTH (10000) will stop file parsing entirely */
+ #define MAX_AUTHKEYS_LINE 3000
++#include "dropbear-composite.h"
+ 
+ static char * authorized_keys_filepath(void);
+ static int checkpubkey(const char* keyalgo, unsigned int keyalgolen,
+@@ -123,14 +124,25 @@
+ 		goto out;
+ 	}
+ 
+-	sigtype = signature_type_from_name(sigalgo, sigalgolen);
+-	if (sigtype == DROPBEAR_SIGNATURE_NONE) {
+-		send_msg_userauth_failure(0, 0);
+-		goto out;
+-	}
+-
+-	keytype = signkey_type_from_signature(sigtype);
+-	keyalgo = signkey_name_from_type(keytype, &keyalgolen);
++	int composite = sigalgolen == 19 && !memcmp(sigalgo, COMPOSITE_NAME, 19);
++	if (composite) {
++		if (keybloblen != 1371 || memcmp(keyblob, "\000\000\000\023" COMPOSITE_NAME "\000\000\005\100", 27)) {
++			send_msg_userauth_failure(0, 0);
++			goto out;
++		}
++		keyalgo = COMPOSITE_NAME;
++		keyalgolen = 19;
++	} else {
++		sigtype = signature_type_from_name(sigalgo, sigalgolen);
++		if (sigtype == DROPBEAR_SIGNATURE_NONE) {
++			send_msg_userauth_failure(0, 0);
++			goto out;
++		}
++
++		keytype = signkey_type_from_signature(sigtype);
++		keyalgo = signkey_name_from_type(keytype, &keyalgolen);
++
++	}
+ 
+ #if DROPBEAR_PLUGIN
+     if (svr_ses.plugin_instance != NULL) {
+@@ -194,23 +206,28 @@
+ 	/* now we can actually verify the signature */
+ 
+ 	/* get the key */
+-	key = new_sign_key();
+-	if (buf_get_pub_key(ses.payload, key, &keytype) == DROPBEAR_FAILURE) {
+-		send_msg_userauth_failure(0, 1);
+-		goto out;
+-	}
++	if (composite) {
++		buf_incrpos(ses.payload,keybloblen);
++	} else {
++		key = new_sign_key();
++		if (buf_get_pub_key(ses.payload, key, &keytype) == DROPBEAR_FAILURE) {
++			send_msg_userauth_failure(0, 1);
++			goto out;
++		}
+ 
+ #if DROPBEAR_SK_ECDSA || DROPBEAR_SK_ED25519
+-	key->sk_flags_mask = SSH_SK_USER_PRESENCE_REQD;
++		key->sk_flags_mask = SSH_SK_USER_PRESENCE_REQD;
+ #if DROPBEAR_SVR_PUBKEY_OPTIONS_BUILT
+-	if (pubkey_options->no_touch_required_flag) {
+-		key->sk_flags_mask &= ~SSH_SK_USER_PRESENCE_REQD;
+-	}
+-	if (pubkey_options->verify_required_flag) {
+-		key->sk_flags_mask |= SSH_SK_USER_VERIFICATION_REQD;
+-	}
++		if (pubkey_options->no_touch_required_flag) {
++			key->sk_flags_mask &= ~SSH_SK_USER_PRESENCE_REQD;
++		}
++		if (pubkey_options->verify_required_flag) {
++			key->sk_flags_mask |= SSH_SK_USER_VERIFICATION_REQD;
++		}
+ #endif /* DROPBEAR_SVR_PUBKEY_OPTIONS_BUILT */
+ #endif
++
++	}
+ 
+ 	/* create the data which has been signed - this a string containing
+ 	 * session_id, concatenated with the payload packet up to the signature */
+@@ -230,7 +247,8 @@
+ 
+ 	/* ... and finally verify the signature */
+ 	fp = sign_key_fingerprint(keyblob, keybloblen);
+-	if (buf_verify(ses.payload, key, sigtype, signbuf) == DROPBEAR_SUCCESS) {
++	if ((composite ? composite_signature(keyblob, ses.payload, signbuf) :
++			buf_verify(ses.payload, key, sigtype, signbuf)) == DROPBEAR_SUCCESS) {
+ 		if (ses.authstate.pubkey_options == NULL) {
+ 			ses.authstate.pubkey_options = pubkey_options;
+ 			pubkey_options = NULL;
+@@ -240,7 +258,7 @@
+ 			dropbear_log(LOG_NOTICE,
+ 					"Pubkey auth succeeded for '%s' with %s key %s from %s, extra auth required",
+ 					ses.authstate.pw_name,
+-					signkey_name_from_type(keytype, NULL), fp,
++					keyalgo, fp,
+ 					svr_ses.addrstring);
+ 			ses.authstate.authtypes &= ~AUTH_TYPE_PUBKEY; /* pubkey auth ok, delete the method flag */
+ 			send_msg_userauth_failure(1, 0); /* Send partial success */
+@@ -250,7 +268,7 @@
+ 			dropbear_log(LOG_NOTICE,
+ 					"Pubkey auth succeeded for '%s' with %s key %s from %s",
+ 					ses.authstate.pw_name,
+-					signkey_name_from_type(keytype, NULL), fp,
++					keyalgo, fp,
+ 					svr_ses.addrstring);
+ 			send_msg_userauth_success();
+ 		}

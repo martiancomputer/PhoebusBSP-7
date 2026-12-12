@@ -136,3 +136,62 @@ retained the pool and completed a manual scan; the disabled boot logged the
 1,816 KiB pool release. Both Wi-Fi APs and the full s6 bundle started. A single
 10-second wired endpoint TCP sanity test measured 234.5 versus 234.2 Mbit/s;
 this is not a complete forwarding, Wi-Fi throughput or long-term stability gate.
+
+## Firmware 1.41 baseline for access, SQM and DNS work
+
+Sampled every two seconds using `tools/profile-router-memory.py`. All figures
+are medians in KiB. The short transfer terminated on the router over SSH.
+The test did not control other traffic, isolate idle or measure routed throughput.
+
+| Phase | Samples | MemAvailable | Slab | SReclaimable | SUnreclaim |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Normal use | 4 | 85,714 | 53,516 | 2,756 | 50,760 |
+| Transfer | 7 | 81,596 | 53,908 | 2,772 | 51,136 |
+| Recovery | 12 | 80,696 | 53,884 | 2,772 | 51,112 |
+
+The 34,372 KiB difference between physical RAM and `MemTotal` (227,772 KiB)
+is outside allocator-managed memory. Slab is already inside that total.
+Only 352 KiB separates the normal and recovery medians for unreclaimable slab.
+This short run cannot establish long-term growth.
+
+Largest visible caches in normal use, estimated from slab count and order,
+were kmalloc-8k (7,136 KiB), kmalloc-128 (3,248), skbuff_head_cache (2,272),
+kmalloc-2k (2,080), kernfs_node_cache (2,012) and kmalloc-512 (1,904).
+The packet metadata cache excludes external packet data. Connection tracking
+accounted for about 304 KiB. kmalloc-2k grew by 160 KiB under load. Generic
+size classes mix callers, so these figures cannot identify a radio pool.
+Named caches alone leave about 19 MiB of the slab total unexplained.
+Linux also charges large kmalloc allocations to unreclaimable slab in
+`mm/slub.c`. Attribution requires allocation-site data, which was unavailable
+on this boot. No driver pools were cut and no permanent RAM saving is claimed.
+
+For the next comparison, capture a quiet interval and matched LAN-to-WAN runs
+with and without SQM and filtering, followed by cooldown. Include radio retry
+and packet-loss counters. Track the compressed system image retained in RAM
+separately from program RSS. The optional engine increases that image even
+when filtering is off. Run the management PSS sampler as root so it can also
+identify the Go guard. Collect DNS engine RSS and latency separately.
+
+## Revision 1.43 and the split-engine 1.44 build
+
+A 1.43 sample had 227,772 KiB managed, 76,276 KiB available, 53,544 KiB
+of slab, 50,628 KiB unreclaimable slab and 32,636 KiB shmem. The slab
+difference from the normal 1.41 median was only +28 KiB. A second sample
+showed 53,528 KiB of slab. The named SLUB caches accounted for approximately
+33,784 KiB that time. Large allocations need allocation-site profiling for
+attribution. The FC driver reports 7,882 KiB including its database and
+malloc components. These counters overlap other memory accounting, so do
+not add them to total slab or treat all of them as recoverable.
+
+The compressed program image on 1.43 occupied 27,352 KiB. The 1.44
+split-engine image occupies 18,256 KiB. This removes 9,096 KiB from
+the RAM-resident program file. It is a build comparison, not a measured
+decrease in running slab or RSS. Install the matching signed engine package
+before switching an enabled DNS installation to this variant.
+
+For the next controlled profiling boot, use the kernel argument
+`sysctl.vm.mem_profiling=1` and compare matched samples with
+`tools/profile-router-memory.py <host> --phase normal --allocations`.
+The option reports the largest allocation sites when available. A null
+or empty list cannot be used to infer there are no large allocations.
+Do not read hardware ring dump files for memory profiling.

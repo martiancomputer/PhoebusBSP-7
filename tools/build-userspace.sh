@@ -322,6 +322,12 @@ if [ ! -f "$DROPBEAR_TAR" ] ||
 fi
 rm -rf "$WORK/dropbear"; mkdir -p "$WORK/dropbear"
 tar xf "$DROPBEAR_TAR" -C "$WORK/dropbear" --strip-components=1
+for policy_patch in "$BSP"/patches/dropbear/*.patch; do
+  [ -f "$policy_patch" ] || continue
+  patch -d "$WORK/dropbear" -p1 < "$policy_patch"
+done
+cp "$BSP/sdk/rootfs/dropbear-phoebus.h" "$WORK/dropbear/src/dropbear-phoebus.h"
+cp "$BSP/sdk/rootfs/dropbear-composite.h" "$WORK/dropbear/src/"
 ( cd "$WORK/dropbear"
   make clean >/dev/null 2>&1 || true
   ./configure --host="$HOST" --prefix=/usr \
@@ -418,6 +424,10 @@ if [ -d "$BSP/sdk/rootfs/usr" ]; then
 	[ -f "$OUT/usr/bin/sys-diag" ] && chmod 0755 "$OUT/usr/bin/sys-diag"
 fi
 
+"$BSP/tools/build-access-guard.sh" "$OUT"
+if [ "${ADGUARD_HOME:-0}" = 1 ]; then
+  ADGUARD_HOME=1 "$BSP/tools/build-adguard.sh" "$OUT"
+fi
 # --- 10. guard: every binary the boot bundle execs must now exist -----------
 sh "$BSP/tools/build-ui-packages.sh" "$OUT"
 ARGON2_SRC="${ARGON2_SRC:-$BSP/build/crypto-bench/argon2-src}" \

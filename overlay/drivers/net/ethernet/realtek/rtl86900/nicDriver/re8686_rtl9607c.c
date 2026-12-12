@@ -10241,7 +10241,7 @@ errout:
 
 static int rx_ring_read(struct seq_file *m, void *v)
 {
-	static struct re_private *data;
+	struct re_private *data;
 	struct file *file = m->private;
 	unsigned int gmac;
 	int len = 0;
@@ -10264,6 +10264,10 @@ static int rx_ring_read(struct seq_file *m, void *v)
 				continue;
 			}
 
+			if (!data->re8670_rx_ring_size[j])
+				continue;
+			u16 cdo = j ? RLE0787_R16(gmac, RxCDO2 + ADDR_OFFSET * (j - 1)) :
+				      RLE0787_R16(gmac, RxCDO);
 			for(i=0;i<data->re8670_rx_ring_size[j];i++){
 				seq_printf(m, "[idx%3d]:desc[0x%p]->skb[0x%p]->buf[0x%08x]:%s",
 					i, &data->rx_Mring[j][i], data->rx_skb[j][i].skb,
@@ -10272,9 +10276,9 @@ static int rx_ring_read(struct seq_file *m, void *v)
 				if(i == data->rx_Mtail[j]){
 					seq_printf(m, "<=rx_tail");
 				}
-				if(j == 0 && i == RLE0787_R16(gmac, RxCDO)) {
+				if(j == 0 && i == cdo) {
 					seq_printf(m, "<=RxCDO");
-				} else if (j != 0 && i == RLE0787_R16(gmac, RxCDO2+(ADDR_OFFSET*(j-1)))) {
+				} else if (j != 0 && i == cdo) {
 					seq_printf(m, "<=RxCDO%d", j);
 				}
 				seq_printf(m, "\n");
@@ -10286,7 +10290,7 @@ static int rx_ring_read(struct seq_file *m, void *v)
 
 static ssize_t tx_ring_write(struct file *filp, const char __user *buf, size_t count, loff_t *offp )
 {
-	static struct re_private *data;
+	struct re_private *data;
 	unsigned int gmac;
 	char 	tmpbuf[64];
 	char	*strptr;
@@ -10328,7 +10332,7 @@ errout:
 }
 static int tx_ring_read(struct seq_file *m, void *v)
 {
-	static struct re_private *data;
+	struct re_private *data;
 	struct file *file = m->private;
 	unsigned int gmac;
 	int len = 0;
@@ -10350,6 +10354,12 @@ static int tx_ring_read(struct seq_file *m, void *v)
 				continue;
 			}
 
+			/* CDO belongs to the hardware ring. A descriptor index can
+			 * exceed the ring count and must never select an MMIO offset. */
+			if (!data->re8670_tx_ring_size[j])
+				continue;
+			int hw_ring = idx_sw2hw(j);
+			u16 cdo = RLE0787_R16(gmac, TxCDO1 + ADDR_OFFSET * hw_ring);
 			for(i=0;i<data->re8670_tx_ring_size[j];i++) {
 				seq_printf(m, "[idx%3d]:desc[0x%p]->skb[0x%p]->buf[0x%08x]:%s",
 					i, &data->tx_Mhqring[j][i], data->tx_skb[j][i].skb,
@@ -10361,8 +10371,8 @@ static int tx_ring_read(struct seq_file *m, void *v)
 				if(i == data->tx_Mhqhead[j]) {
 					seq_printf(m, "<=tx_hqhead");
 				}
-				if(i == RLE0787_R16(gmac, TxCDO1+(ADDR_OFFSET*idx_hw2sw(i)))) {
-					seq_printf(m, "<=TxCDO%d", idx_hw2sw(i));
+				if (i == cdo) {
+					seq_printf(m, "<=TxCDO%d", hw_ring);
 				}
 				seq_printf(m, "\n");
 			}
@@ -10407,7 +10417,7 @@ void nic_tx_ring_dump(unsigned int gmac, struct seq_file *m)
 	cp=re_private_data_root.re_private_data_ptr[gmac];
 	for(ring_index=0;ring_index<MAX_TXRING_NUM;ring_index++)
 	{
-		if(cp->tx_ring_show_bitmap&(1<<ring_index))
+		if ((cp->tx_ring_show_bitmap & (1 << ring_index)) && cp->tx_Mhqring[ring_index])
 		{
 			for(i=0;i<cp->re8670_tx_ring_size[ring_index];i++)
 			{
@@ -10427,8 +10437,8 @@ void nic_tx_ring_dump(unsigned int gmac, struct seq_file *m)
 				if(i == cp->tx_Mhqhead[ring_index]) {
 					seq_printf(m, "<=tx_hqhead");
 				}
-				if(i == RLE0787_R16(gmac, TxCDO1+(ADDR_OFFSET*idx_hw2sw(ring_index)))) {
-					seq_printf(m, "<=TxCDO%d", idx_hw2sw(ring_index));
+				if(i == RLE0787_R16(gmac, TxCDO1+(ADDR_OFFSET*idx_sw2hw(ring_index)))) {
+					seq_printf(m, "<=TxCDO%d", idx_sw2hw(ring_index));
 				}
 				seq_printf(m, "\n");
 			}
@@ -10442,7 +10452,7 @@ void nic_tx_ring_dump(unsigned int gmac, struct seq_file *m)
 		seq_printf(m, "###########################Additional Tx ring debug info start###########################\n");
 		for(ring_index=0;ring_index<MAX_TXRING_NUM;ring_index++)
 		{
-			if(cp->tx_ring_show_bitmap&(1<<ring_index))
+			if ((cp->tx_ring_show_bitmap & (1 << ring_index)) && cp->tx_Mhqring[ring_index])
 			{
 				for(i=0;i<cp->re8670_tx_ring_size[ring_index];i++)
 				{
@@ -10468,7 +10478,7 @@ void nic_tx_ring_dump(unsigned int gmac, struct seq_file *m)
 
 static int nic_tx_ring_dump_read(struct seq_file *m, void *v)
 {
-	static struct re_private *data;
+	struct re_private *data;
 	struct file *file = m->private;
 	unsigned int gmac;
 	data=pde_data(file_inode(file));
@@ -10498,7 +10508,7 @@ void nic_rx_ring_dump(unsigned int gmac, struct seq_file *m)
 	cp=re_private_data_root.re_private_data_ptr[gmac];
 	for(ring_index=0;ring_index<MAX_RXRING_NUM;ring_index++)
 	{
-		if(cp->rx_ring_show_bitmap&(1<<ring_index))
+		if ((cp->rx_ring_show_bitmap & (1 << ring_index)) && cp->rx_Mring[ring_index])
 		{
 			for(i=0;i<cp->re8670_rx_ring_size[ring_index];i++)
 			{
@@ -10527,7 +10537,7 @@ void nic_rx_ring_dump(unsigned int gmac, struct seq_file *m)
 
 static int nic_rx_ring_dump_read(struct seq_file *m, void *v)
 {
-	static struct re_private *data;
+	struct re_private *data;
 	struct file *file = m->private;
 	unsigned int gmac;
 	data=pde_data(file_inode(file));

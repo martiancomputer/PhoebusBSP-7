@@ -34,3 +34,22 @@ Keep recovery and a serial console available. Boot only into RAM. Do not change 
 7. Run bounded computational correctness and thermal/network load tests at each OPP. Retain raw results with build artifacts. Do not enable automatic governors if monotonicity, timer delivery, delay calibration or thermal constraints fail.
 
 The host checker is read-only and never changes a frequency or connects to a device without explicit host/socket arguments. Its paired guest uptime and sleep measurements compare both clock advancement and timer deadlines against host CLOCK_MONOTONIC, cancelling approximately constant SSH overhead; they are a smoke test, not a substitute for transition-boundary and long-duration measurements. Disagreement or high scheduling jitter must be investigated rather than reported as a pass.
+
+## Management control
+
+Configure → Performance uses the standard policy0 attributes. Factory
+selection stays manual at 900 MHz. Automatic selection requires a positive
+operator declaration that the timing checks above have passed on this
+firmware. An old benchmark by itself does not validate a new kernel build.
+An explicit experimental 1400 MHz selection is for the current boot only.
+After reboot the factory policy applies unless a normal policy has been
+confirmed instead. The adapter refuses unexpected CPU groups, a different
+clocksource, unsupported rates and governors, or elevated clocks without
+a usable sensor below the test threshold. It reads back the applied rate
+for manual changes and the active governor for dynamic changes. Thermal
+cooling remains a kernel function. No raw register writes are exposed.
+
+Run the host-only adapter tests with `python3 sdk/management/tests/performance.py`
+and the UI tests with `node sdk/management/tests/performance-ui.mjs`.
+They use a temporary filesystem and synthetic telemetry. Do the actual
+timing and thermal checks separately on the target.

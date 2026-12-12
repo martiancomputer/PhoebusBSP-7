@@ -11344,10 +11344,15 @@ static int rtw_cfg80211_init_wiphy(_adapter *adapter, struct wiphy *wiphy)
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 38)) || defined(COMPAT_KERNEL_RELEASE)
 	wiphy->max_remain_on_channel_duration = RTW_MAX_REMAIN_ON_CHANNEL_DURATION;
 #endif
-	wiphy->available_antennas_tx = 0xFFFF;
-	wiphy->available_antennas_rx = 0xFFFF;
-	wiphy_data->configured_antennas_tx = 0xFFFF;
-	wiphy_data->configured_antennas_rx = 0xFFFF;
+	/* Advertise physical NSS from the HAL, never a synthetic 16-chain mask. */
+	{
+		u8 tx_nss = GET_HAL_TX_NSS(dvobj);
+		u8 rx_nss = GET_HAL_RX_NSS(dvobj);
+		wiphy->available_antennas_tx = tx_nss && tx_nss <= 4 ? BIT(tx_nss) - 1 : 0;
+		wiphy->available_antennas_rx = rx_nss && rx_nss <= 4 ? BIT(rx_nss) - 1 : 0;
+		wiphy_data->configured_antennas_tx = wiphy->available_antennas_tx;
+		wiphy_data->configured_antennas_rx = wiphy->available_antennas_rx;
+	}
 
 	wiphy->interface_modes = BIT(NL80211_IFTYPE_STATION)
 		| BIT(NL80211_IFTYPE_ADHOC)
