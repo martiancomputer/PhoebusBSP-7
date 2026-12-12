@@ -435,6 +435,9 @@ if [ -d "$OUT/etc/s6/source/leds" ]; then
 	rmdir "$OUT/etc/s6/source/leds" 2>/dev/null || true
 fi
 chmod 0640 "$OUT/etc/phoebus/gpio.conf"
+mkdir -p "$OUT/usr/sbin"
+"${CROSS_COMPILE}gcc" -Os -s "$BSP/sdk/rootfs/http-redirect.c" -o "$OUT/usr/sbin/router-http-redirect"
+chmod 0755 "$OUT/etc/s6/sv/http-redirect/run"
 chmod 0755 "$OUT/etc/s6/source/gpio-daemon/run"
 
 # This is the check whose absence let hostapd/dropbear/iptables ship missing.

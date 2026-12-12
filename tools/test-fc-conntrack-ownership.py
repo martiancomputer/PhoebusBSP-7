@@ -26,8 +26,11 @@ release=skb.index('if (skb->fcIngressData.ct)',skb.index('void skb_release_head_
 release=skb[release:skb.index('#endif',release)]
 fallback=skb.index('if (skb->fcIngressData.ct)',skb.index('static void kfree_skbmem'))
 fallback=skb[fallback:skb.index('#endif',fallback)]
+scrub_start=skb.index('void skb_scrub_packet(')
+scrub=skb.index('#if defined(CONFIG_RTK_L34_FLEETCONNTRACK_ENABLE)',scrub_start)
+scrub=skb[scrub+len('#if defined(CONFIG_RTK_L34_FLEETCONNTRACK_ENABLE)'):skb.index('#endif',scrub)]
+assert skb.index('if (!xnet)',scrub_start)<skb.index('Cloned skbs own separate private pins',scrub_start)
 core=(bsp/'overlay/drivers/net/ethernet/realtek/rtl86900/FleetConntrackDriver/core/rtk_fc_internal.c').read_text()
-select=body(core,'rtk_fc_flow_ct_decision')
 roots=[a.fc_root] if a.fc_root else [bsp/'overlay/drivers/net/ethernet/realtek/rtl86900/FleetConntrackDriver',bsp/'sdk/vendor/realtek-net/rtl86900/FleetConntrackDriver']
 prefix=r'''
 #include <assert.h>
@@ -54,7 +57,7 @@ struct nf_conn {
 #endif
 };
 struct ingress {struct nf_conn *ct;bool doLearning,isDualHeader;};
-struct sk_buff {struct nf_conn *normal;struct ingress fcIngressData;};
+struct sk_buff {struct nf_conn *normal;struct ingress fcIngressData;unsigned stat_ip;};
 struct nf_hook_state {void *in;};
 enum ip_conntrack_info {IP_CT_NEW};
 static unsigned refcount_read(struct refs *r){return r->n;}
@@ -133,9 +136,19 @@ int main(void){
   /* Retire an invalid inner cache without damaging a different outer ct. */
   init_ct(&a,1,false);init_ct(&b,1,false);s=(struct sk_buff){.normal=&b,.fcIngressData={.ct=&a,.doLearning=true}};prerouting(NULL,&s,&state);
   assert(a.frees==1 && b.ct_general.use.n==1 && !s.fcIngressData.doLearning && !s.fcIngressData.ct);drop(&s);assert(b.frees==1);checks++;
+  /* WireGuard scrub clears the private identity and releases only this
+   * clone's pin. Repeated scrub/free must not leak or double-put it. */
+  init_ct(&a,2,true);s=(struct sk_buff){.normal=&a,.fcIngressData.doLearning=true,.stat_ip=123};prerouting(NULL,&s,&state);
+  clone_skb(&clone,&s);normal_drop(&clone);scrub_fc(&clone);scrub_fc(&clone);
+  assert(!clone.fcIngressData.ct && !clone.fcIngressData.doLearning && !clone.stat_ip);
+  assert(a.ct_general.use.n==3 && s.fcIngressData.ct==&a && s.fcIngressData.doLearning);
+  drop(&clone);normal_drop(&s);scrub_fc(&s);drop(&s);assert(a.ct_general.use.n==1);nf_conntrack_put(&a.ct_general);assert(a.frees==1);checks++;
+  /* A transformed skb may have different inner and outer references. */
+  init_ct(&a,1,true);init_ct(&b,1,true);s=(struct sk_buff){.normal=&b,.fcIngressData={.ct=&a,.doLearning=true}};
+  normal_drop(&s);scrub_fc(&s);drop(&s);assert(a.frees==1 && b.frees==1 && !s.fcIngressData.doLearning);checks++;
   /* Preserve inner/outer confirmed selection rules. */
   init_ct(&a,1,true);init_ct(&b,1,true);s=(struct sk_buff){.normal=&b,.fcIngressData={.ct=&a,.doLearning=true}};
-  assert(eligible(&s,false,&chosen) && chosen==&b);assert(eligible(&s,true,&chosen) && chosen==&a);drop(&s);assert(a.frees==1 && b.frees==1);checks++;
+  assert(!eligible(&s,false,&chosen) && !s.fcIngressData.doLearning);s.fcIngressData.doLearning=true;assert(eligible(&s,true,&chosen) && chosen==&a);drop(&s);assert(a.frees==1 && b.frees==1);checks++;
   /* Other learning entry points reject a still-unconfirmed object. */
   init_ct(&a,1,false);s=(struct sk_buff){.normal=&a,.fcIngressData.doLearning=true};assert(!eligible(&s,false,&chosen));drop(&s);assert(a.frees==1);checks++;
   /* A dying cache is released, never resurrected or used to learn a flow. */
@@ -155,7 +168,7 @@ for root in roots:
   source='#define LINUX_VERSION_CODE '+version+'\n'+prefix+body(helper,'fc_nf_prerouting_cache')+'\n'
   source+='static int rtk_fc_ct_get(struct sk_buff *skb,struct nf_conn **ct)\n'+body(ps,'rtk_fc_ct_get')+'\n'
   source+='static int rtk_fc_ct_session_alive_check(struct nf_conn *ct,bool *alive)\n'+body(ps,'rtk_fc_ct_session_alive_check')+'\n'
-  source+=functions+select+'\nstatic void copy_fc(struct sk_buff *new){\n'+copy+'}\nstatic void release_fc(struct sk_buff *skb){\n'+release+'}\nstatic void fallback_fc(struct sk_buff *skb){\n'+fallback+'}\n'+tests
+  source+=functions+body((root/'core/rtk_fc_internal.c').read_text(),'rtk_fc_flow_ct_decision')+'\nstatic void copy_fc(struct sk_buff *new){\n'+copy+'}\nstatic void release_fc(struct sk_buff *skb){\n'+release+'}\nstatic void fallback_fc(struct sk_buff *skb){\n'+fallback+'}\nstatic void scrub_fc(struct sk_buff *skb){\n'+scrub+'}\n'+tests
   with tempfile.TemporaryDirectory() as d:
    f=Path(d)/'test.c';f.write_text(source);exe=Path(d)/'test'
    subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-Wno-unused-parameter','-g','-fsanitize=address,undefined','-fno-omit-frame-pointer',str(f),'-o',str(exe)],check=True)

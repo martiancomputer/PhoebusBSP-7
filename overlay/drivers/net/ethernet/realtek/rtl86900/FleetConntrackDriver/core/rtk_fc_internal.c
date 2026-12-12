@@ -6802,6 +6802,20 @@ rtk_fc_ret_t rtk_fc_flow_ct_decision(struct rt_skbuff *rtskb, rtk_fc_pktHdr_t *p
 	// get ct(conntrack) from skb
 	RTK_FC_HOOK_PS_CT_GET(RTSKB_SKB(rtskb), &pEgrCT);
 
+	/* A confirmed skb can cross an encapsulation boundary and acquire a
+	 * different outer conntrack (for example WireGuard UDP). Ingress FC
+	 * metadata still describes the inner packet. Only the existing explicit
+	 * dual-header path knows how to represent that transformation. Reject
+	 * other identity changes instead of caching an inner flow with outer CT.
+	 * This is an egress learning miss: the packet is still transmitted.
+	 */
+	if (!fc_db.controlFuc.flow_skipAllPsTracking && pFcIngressData->ct &&
+	    pEgrCT && pFcIngressData->ct != pEgrCT &&
+	    !(!pFcIngressData->isDualHeader && pPktHdr->dualHdrType)) {
+		pFcIngressData->doLearning = 0;
+		return RTK_FC_RET_LRN_FAIL;
+	}
+
 	if(pFcIngressData->ct!=NULL && ((pEgrCT==NULL) ||			/* e.g. pppoe upstream */
 		(!pFcIngressData->isDualHeader && pPktHdr->dualHdrType) /*e.g. single -> dual*/)) {
 		pEgrCT = pFcIngressData->ct;
@@ -26633,6 +26647,44 @@ int rtk_fc_tcp_rst_reverseFlow_delete(rtk_fc_tableFlow_t *pFlowTable, uint32 flo
 	return RTK_FC_RET_OK;
 }
 
+/* Confirmed conntrack tuples are immutable. Check the complete ingress
+ * tuple before a plain shortcut can transmit anything or access protocol
+ * state. NAT ingress matches either the original tuple or the reply tuple;
+ * explicit translated/dual-header formats retain their existing handlers.
+ */
+static bool rtk_fc_ct_matches_plain_packet(struct nf_conn *ct,
+                                         rtk_fc_pktHdr_t *packet)
+{
+	unsigned dir;
+	uint16 source, dest;
+	uint8 protocol;
+
+	if (!ct || (!packet->tcph && !packet->udph))
+		return true;
+
+	protocol = packet->tcph ? IPPROTO_TCP : IPPROTO_UDP;
+	source = packet->tcph ? packet->tcph->source : packet->udph->source;
+	dest = packet->tcph ? packet->tcph->dest : packet->udph->dest;
+	/* The flow lock protects cachedCt and its reference. Neither
+	 * direction of a confirmed tuple changes during this lookup. */
+	for (dir = 0; dir < IP_CT_DIR_MAX; dir++) {
+		const struct nf_conntrack_tuple *tuple = &ct->tuplehash[dir].tuple;
+
+		if (tuple->dst.protonum != protocol || tuple->src.u.all != source ||
+		    tuple->dst.u.all != dest)
+			continue;
+		if (packet->iph && tuple->src.l3num == AF_INET &&
+		    tuple->src.u3.ip == packet->iph->saddr &&
+		    tuple->dst.u3.ip == packet->iph->daddr)
+			return true;
+		if (!packet->iph && packet->ip6h && tuple->src.l3num == AF_INET6 &&
+		    !memcmp(&tuple->src.u3.in6, &packet->ip6h->saddr, sizeof(struct in6_addr)) &&
+		    !memcmp(&tuple->dst.u3.in6, &packet->ip6h->daddr, sizeof(struct in6_addr)))
+			return true;
+	}
+	return false;
+}
+
 __IRAM_FC_SHORTCUT 
 int _rtk_fc_ct_tcp_state_decision(uint32 flowTblIdx, rtk_fc_pktHdr_t *pPktHdr, rtk_fc_tableFlow_t *flowTable,struct rt_skbuff *rtskb, uint8 *doUpdateToHw, uint8 *doInvalid, uint8 *doDel, int *delete_reverse_flow)
 {
@@ -26651,6 +26703,16 @@ int _rtk_fc_ct_tcp_state_decision(uint32 flowTblIdx, rtk_fc_pktHdr_t *pPktHdr, r
 			
 			rtct = &rt_ct;
 			RTK_FC_HOOK_CONVERTER_CT(pCT, rtct);
+
+			/* Never interpret a UDP/other conntrack protocol union as TCP. */
+			{
+				uint8 protocol = 0;
+				RTK_FC_HOOK_PS_CT_PROTONUM_GET(pCT, &protocol);
+				if (protocol != IPPROTO_TCP) {
+					*doUpdateToHw = FALSE;
+					return RTK_FC_RET_LRN_TRAP_TO_PS;
+				}
+			}
 
 			RTK_FC_HELPER_SPIN_LOCK_BH(rtct->lock);
 
@@ -26806,15 +26868,12 @@ int _rtk_fc_ct_tcp_state_decision(uint32 flowTblIdx, rtk_fc_pktHdr_t *pPktHdr, r
 			else
 			{
 				RTK_FC_HELPER_SPIN_UNLOCK_BH(rtct->lock);
-				WARNING("Strange!! ct SIP info not matched!pPktHdr->iph (%s) pPktHdr->ip6h (%s)", pPktHdr->iph ? "O" : "X", pPktHdr->ip6h ? "O" : "X");
-				if(pPktHdr->iph) {
-					WARNING("check ct sipv4  ori = %pI4 reply = %pI4", &rt_nf_tuple_info.tuple[RT_IP_CT_DIR_ORIGINAL].src_ip.v4_addr, &rt_nf_tuple_info.tuple[RT_IP_CT_DIR_REPLY].src_ip.v4_addr);
-				}else if(pPktHdr->ip6h) {
-					WARNING("check ct sipv6 ori = %pI6 reply = %pI6", &rt_nf_tuple_info.tuple[RT_IP_CT_DIR_ORIGINAL].src_ip.v6_addr, &rt_nf_tuple_info.tuple[RT_IP_CT_DIR_REPLY].src_ip.v6_addr);
-				}
-				dump_packet(RTSKB_DATA(rtskb),RTSKB_LEN(rtskb),"Hit Shortcut");
-				dump_flow_by_rawdata(NULL, flowTblIdx, fc_db.flowTbl[flowTblIdx].pFlowEntry);
-				dump_sw_flow_fields(NULL, NULL, &fc_db.flowTbl[flowTblIdx], flowTblIdx);
+				/* Keep the diagnostic, but neither expose payload nor continue
+				 * an unsafe shortcut after an identity mismatch. */
+				pr_warn_ratelimited("rtk_fc: conntrack tuple mismatch on flow %u; using protocol stack\n",
+						    flowTblIdx);
+				*doUpdateToHw = FALSE;
+				return RTK_FC_RET_LRN_TRAP_TO_PS;
 
 			}
 		}
@@ -27875,6 +27934,7 @@ int _rtk_fc_ipsec_shortCut_check(rtk_fc_tableFlow_t *pFlowTable, rtk_fc_pktHdr_t
 __IRAM_FC_SHORTCUT
 rtk_fc_ret_t _rtk_fc_shortCutCheck(struct rt_skbuff *rtskb, fc_rx_info_t *pRxInfo, rtk_fc_pktHdr_t *pPktHdr)
 {
+	struct nf_conn *rejected_ct = NULL;
 	rtk_fc_tableFlow_t *pFlowTable;
 	rtk_fc_tableFlow_t flowTable={0};
 	rtk_fc_tableFlow_t flowTable_multiAction={0};
@@ -27980,6 +28040,23 @@ rtk_fc_ret_t _rtk_fc_shortCutCheck(struct rt_skbuff *rtskb, fc_rx_info_t *pRxInf
 		if(unlikely(flowTblIdx >= (RTK_FC_TABLESIZE_HW_FLOW + RTK_FC_MAX_SHORTCUT_FLOW_SIZE))) {
 			WARNING("flowTblIdx out of range!\n");
 			ret = RTK_FC_RET_LRN_SHORTCUT_MISS;
+			goto FLOW_CRI_SEC_END;
+		}
+
+		/* A stale/cross-layer entry must miss before packet modifications.
+		 * Pin its CT across unlock/relock so slot reuse cannot make cleanup
+		 * delete an unrelated newly learned flow (including pointer ABA).
+		 */
+		if (pFlowTable->protoCtrl == FLOW_PROTO_CTRL_NONE &&
+		    !pPktHdr->dualHdrType &&
+		    !rtk_fc_ct_matches_plain_packet(pFlowTable->cachedCt, pPktHdr)) {
+			rejected_ct = pFlowTable->cachedCt;
+			nf_conntrack_get(&rejected_ct->ct_general);
+			doUpdateToHw = doInvalid = FALSE;
+			doDel = TRUE;
+			ret = RTK_FC_RET_LRN_TRAP_TO_PS;
+			pr_warn_ratelimited("rtk_fc: rejecting stale/cross-layer shortcut %u; using protocol stack\n",
+					    flowTblIdx);
 			goto FLOW_CRI_SEC_END;
 		}
 
@@ -28454,7 +28531,8 @@ FLOW_CRI_SEC_END:
 	//3 === Flow table critical section END - protected by flow group lock ===
 
 	if(unlikely(ret != RTK_FC_RET_LRN_SHORTCUT_TX) && unlikely(ret != RTK_FC_RET_LRN_DISABLE_SW_ACCELERATION)) {
-		doUpdateToHw = doInvalid = doDel = FALSE;
+		doUpdateToHw = doInvalid = FALSE;
+		if (!rejected_ct) doDel = FALSE;
 
 #if defined(FC_F_SHORTCUT_EARLYCHECK)
 		/* clear pktHdr for _rtk_fc_pktHdr_inspect */
@@ -28515,7 +28593,7 @@ FLOW_CRI_SEC_END:
 		if(delete_reverse_flow ){
 			rtk_fc_tcp_rst_reverseFlow_delete(pFlowTable, flowTblIdx);
 		}
-		if(FLOW_INFO_IS_SET(&fc_db.flowTbl[flowTblIdx], FLOW_INFO_DUPLICATE_EXIST))
+		if(!rejected_ct && FLOW_INFO_IS_SET(&fc_db.flowTbl[flowTblIdx], FLOW_INFO_DUPLICATE_EXIST))
 		{
 			uint32 theSamePtnFlowIdx;
 			if(_rtk_fc_flow_isTheSamePatternExist_get(flowTblIdx, pPktHdr->flowHashIdx , pPktHdr->isMulticast, &theSamePtnFlowIdx))
@@ -28548,7 +28626,8 @@ FLOW_CRI_SEC_END:
 		else
 #endif
 		RTK_FC_HELPER_MGR_FUNC_SPIN_LOCK(RTK_FC_FUNC_LOCK_FLOW, pPktHdr->flowHashIdx);
-		ASSERT_EQ_CONT(rtk_fc_flow_delete(flowTblIdx), RTK_FC_RET_OK);
+		if (!rejected_ct || fc_db.flowTbl[flowTblIdx].cachedCt == rejected_ct)
+			ASSERT_EQ_CONT(rtk_fc_flow_delete(flowTblIdx), RTK_FC_RET_OK);
 #if defined(CONFIG_FC_RTL8277C_SERIES) && RTK_FC_TABLESIZE_OVERFLOW_FLOW
 		if((flowTblIdx < fc_db.flowHwTableSize) && (RTK_FC_TABLESIZE_HASH_FLOW <= flowTblIdx))
 			RTK_FC_HELPER_MGR_FUNC_SPIN_UNLOCK(RTK_FC_FUNC_LOCK_FLOW_OVERFLOW, 0);
@@ -28585,6 +28664,9 @@ FLOW_CRI_SEC_END:
 
 	if(pG3IgrExtraInfo) RTK_FC_HELPER_FC_KFREE(pG3IgrExtraInfo,sizeof(rtk_fc_g3IgrExtraInfo_t));
 	if(path4_pG3IgrExtraInfo) RTK_FC_HELPER_FC_KFREE(path4_pG3IgrExtraInfo,sizeof(rtk_fc_g3IgrExtraInfo_t));
+
+	if (rejected_ct)
+		nf_conntrack_put(&rejected_ct->ct_general);
 
 	return ret;
 }
