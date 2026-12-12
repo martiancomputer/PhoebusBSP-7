@@ -1,6 +1,6 @@
 # Agent guide: PhoebusBSP-7
 
-This repository is the mainline Linux board-support port for the RTL9607C/Cv2. PhoebusBSP-6 is the separate 6.18 LTS/reference port; `sdk/` is the shared Phoebus-SDK Git submodule. Keep mainline API adaptations here, shared vendor/userspace fixes in the SDK, and backports to BSP-6 deliberate and separately verified.
+This repository is the mainline Linux board-support port for the RTL9607C/Cv2. PhoebusBSP-6 is retired and retained only as a historical 6.18 reference; `sdk/` is the shared Phoebus-SDK Git submodule. Keep mainline API adaptations here, shared vendor/userspace fixes in the SDK, and backports to BSP-6 deliberate and separately verified.
 
 ## Where things live
 
