@@ -156,6 +156,9 @@ fi
 say "hostapd-$HOSTAPD_VER (nl80211, openssl crypto, WPA2 + WPA3/SAE)"
 fetch_source "hostapd-$HOSTAPD_VER" "$HOSTAPD_URL" "$HOSTAPD_SHA256" \
 	"hostapd-$HOSTAPD_VER.tar.gz" "$WORK/hostapd"
+# Record the actual controlled-port transition on every BSS. Keep optional
+# hostapd event fields (key identifiers, etc.) out of the management journal.
+python3 "$BSP/sdk/rootfs/install-ap-events.py" "$WORK/hostapd"
 # This option set is the one that produced a working SAE hostapd for the 6.18
 # image; do not swap TLS=openssl for internal without re-checking SAE links.
 cat > "$WORK/hostapd/hostapd/.config" <<'CFG'
