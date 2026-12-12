@@ -1,83 +1,93 @@
 # PhoebusBSP-7
 
-**A modern Linux router platform for the Realtek RTL9607C / RTL9607Cv2.**
+**Linux router firmware for the Realtek RTL9607C and RTL9607Cv2**
 
-Phoebus brings a current Linux kernel, supervised services, a lightweight management
-console and signed package updates to hardware usually tied to an aging vendor
-firmware. The goal is a router you can understand, measure, configure and maintain
-without giving up its hardware acceleration or spending its limited RAM on the UI.
+Phoebus brings a current kernel, hardware forwarding and an administrator-controlled
+userspace to a router with 256 MiB of RAM. Trace a client's route, change how a
+radio operates and upgrade the kernel while keeping the same configuration and
+SSH identity. The source for the board port, services and console is here and in
+the [shared SDK](https://github.com/martiancomputer/Phoebus-SDK).
 
-**Active development · Linux 7.4-rc5 · MIPS32r2 · 256 MiB hardware target**
+**Firmware 1.47** · **Linux 7.4-rc5** · **Management UI 1.16** · **MIPS32r2**
 
-[Explore the console](#the-console) · [Build](#build) · [Project direction](#what-we-are-building) · [Status and limits](#status-and-limits)
+[Console tour](#the-console) · [4K gallery](docs/screenshots/README.md) · [Hardware verification](#status-and-limits) · [Build](#build) · [Upgrades](#boot-persistence-and-updates)
 
-[![Phoebus resource monitor: four logical CPU traces, memory, temperature and load](docs/screenshots/resource-monitor.jpg)](docs/screenshots/resource-monitor-4k.jpg)
+[![Resource monitor in Phoebus Management](docs/screenshots/resource-monitor.jpg)](docs/screenshots/resource-monitor-4k.jpg)
 
-*The shipped console, captured in a virtual browser with a 3840 × 2160 desktop
-viewport. Screenshot readings and network identities are synthetic illustrations,
-not benchmark results. [Screenshot gallery and full-resolution originals](docs/screenshots/README.md).*
+*The shipped UI with synthetic readings and client identities. Select any screenshot for the 4K original.*
 
 ## What we are building
 
-A maintainable Linux system for this board, with the same care given to the
-forwarding path, administration and recovery:
+Our aim is to keep this hardware useful as Linux evolves. BSP-7 reconstructs a
+kernel from upstream sources, a pinned SDK and board-specific overlays. We keep
+the Realtek forwarding path, measure what it actually accelerates and check that
+policy changes still take effect. Local assets and native daemons leave more of
+the router's memory for network traffic.
 
-- **Current kernels with a small, reviewable board port.** Reconstruct the kernel
-  from upstream source, a pinned shared SDK and explicit BSP overlays. Keep board
-  adaptations identifiable and move toward upstream interfaces where practical.
-- **Fast forwarding with correct ownership and policy.** Retain the Realtek
-  switch/NIC and hardware NAT capabilities while fixing conntrack lifetimes,
-  tunnel boundaries and stale policy state. Performance must be measured together
-  with correctness.
-- **An administrator-owned system.** Persistent configuration, SSH identity,
-  authorized keys, service definitions and packages should survive routine
-  upgrades. CLI administration is a supported part of the system.
-- **A small, useful management plane.** Show actual resource measurements, make
-  configuration changes reviewable and recoverable, and keep authentication and
-  privileged operations bounded. The UI uses local assets and native browser
-  rendering with no external font or CDN requirement.
-- **A reproducible update and recovery path.** Signed XPKG packages and firmware,
-  verified image readback, RAM boot for development, and a documented bootloader
-  recovery route. Preserve the preloader and respect physical NAND write bounds.
-- **Evidence before claims.** Record build identity, checksums, workload and
-  measurement method. A compiled driver, a selectable option and a passing target
-  test are three different milestones.
-
-This is an independent BSP and firmware development project. It is not an
-OpenWrt derivative or a generic image for every Realtek router.
+The project is independent of OpenWrt. Support depends on the board revision,
+radio calibration and storage layout. Check [the hardware](#hardware-and-system)
+before choosing an image.
 
 ## The console
 
-The interface separates observation, configuration and maintenance:
+Open `https://<router-LAN-address>/` on the LAN. Port **443** is the default.
+The HTTP listener redirects to HTTPS. On first use, compare the certificate
+fingerprint with `mgmtctl fingerprint` on a trusted console.
 
-| Area | What it provides |
-| --- | --- |
-| **Observe** | Four logical CPU utilization traces, frequency when reported, memory, temperature, load, WAN traffic, physical links, clients and acceleration state. |
-| **Configure** | WAN/LAN, DHCP/DNS, Wi-Fi and radio controls, zones, firewall and device policies, WireGuard, Tailscale and traffic shaping adapters. Availability follows backend and hardware capabilities. |
-| **Maintain** | System and service administration, SSH access controls, diagnostics, logs and package/storage information. Some package and firmware workflows currently use the CLI. |
+### Observe
 
-Authentication uses Argon2id and server-side sessions with a **900-second absolute
-lifetime**. Disruptive configuration changes use a supervisor-owned apply deadline
-and **90-second confirmation window**. Missing measurements stay unavailable;
-the console does not invent sensor values or station statistics.
+Start with **Traffic** to see when throughput changes. Open **Topology** to
+identify the client and inspect its route. **Events** collects logins, leases
+and association changes. **Logs** shows the available boot and service journal.
 
 <table>
 <tr>
-<td width="50%"><a href="docs/screenshots/login-4k.jpg"><img src="docs/screenshots/login.jpg" alt="Phoebus administrator sign-in page" /></a></td>
-<td width="50%"><a href="docs/screenshots/radio-settings-4k.jpg"><img src="docs/screenshots/radio-settings.jpg" alt="Editable dual-band radio settings with requested and operating channel widths" /></a></td>
+<td width="50%"><a href="docs/screenshots/traffic-4k.jpg"><img src="docs/screenshots/traffic.jpg" alt="Traffic in Phoebus Management" /></a><br/><strong>Traffic</strong><br/>Compare WAN download and upload history with link state, radio activity and hardware flows.</td>
+<td width="50%"><a href="docs/screenshots/topology-4k.jpg"><img src="docs/screenshots/topology.jpg" alt="Topology in Phoebus Management" /></a><br/><strong>Topology</strong><br/>Follow a client from its network to direct WAN, a WireGuard profile or a Tailscale exit.</td>
 </tr>
-<tr><td>Administrator sign-in</td><td>Radio configuration</td></tr>
 </table>
 
-<details>
-<summary>Traffic instrumentation</summary>
+### Configure
 
-[![Traffic view showing throughput history, compute, physical links and radios](docs/screenshots/traffic.jpg)](docs/screenshots/traffic-4k.jpg)
+- **Wireless.** Compare the actual width with the requested width on each radio.
+  The UI checks driver controls for SU beamforming, MU beamforming and combined
+  OFDMA. A capability such as TWT responder can be read-only.
+- **Routing.** Choose direct WAN, WireGuard or a Tailscale exit per client. Local
+  VLAN routes take priority. Tailscale's *Shields Up* controls incoming connections
+  independently of subnet and exit-node advertisements.
+- **Forwarding.** Inspect hardware flow counts and change FleetConntrack mode.
+  CAKE/SQM uses CPU forwarding so traffic passes through the shaper. Disabling
+  shaping restores the prior acceleration mode. AdGuard Home is an optional package.
+- **Performance.** All four VPEs share a CPUFreq policy. The factory setting is
+  900 MHz. Validate [timing and thermals](docs/cpufreq-lx-timing.md) before
+  enabling automatic scaling. Experimental 1400 MHz boost lasts one boot.
 
-The screenshots use synthetic telemetry through the normal API shape. They show
-the actual UI; the displayed numbers do not establish forwarding performance.
+<table>
+<tr>
+<td width="50%"><a href="docs/screenshots/radio-settings-4k.jpg"><img src="docs/screenshots/radio-settings.jpg" alt="Radio settings in Phoebus Management" /></a><br/><strong>Radio settings</strong><br/>Compare requested and operating width, then inspect power, beamforming and OFDMA by band.</td>
+<td width="50%"><a href="docs/screenshots/performance-4k.jpg"><img src="docs/screenshots/performance.jpg" alt="Performance in Phoebus Management" /></a><br/><strong>Performance</strong><br/>Inspect the shared CPUFreq policy, governor, clocksource and measured temperature.</td>
+</tr>
+</table>
 
-</details>
+### Maintain
+
+**Storage** separates available file space from firmware and flash reserves.
+**Packages & updates** searches a local index populated by `xpkg -Sy` or
+`xpkg -Syu`. Use **System** for restart, supported settings export and restore,
+and configuration rollback. The default confirmation window is 90 seconds.
+It can be set to 15–600 seconds or disabled. Keep confirmation enabled when a
+change might disconnect you.
+
+**Access & SSH** controls 15-, 30- or 60-minute web sessions and separate admin
+and root SSH permissions over Tailscale. The optional browser terminal uses an
+unprivileged account. [See sign-in, SSH, Tailscale and Terminal](docs/screenshots/README.md#access-and-remote-administration).
+
+<table>
+<tr>
+<td width="50%"><a href="docs/screenshots/storage-4k.jpg"><img src="docs/screenshots/storage.jpg" alt="Storage in Phoebus Management" /></a><br/><strong>Storage</strong><br/>See boot, environment, kernel, persistent data, usable space and UBI overhead on the same chart.</td>
+<td width="50%"><a href="docs/screenshots/packages-4k.jpg"><img src="docs/screenshots/packages.jpg" alt="Packages &amp; updates in Phoebus Management" /></a><br/><strong>Packages &amp; updates</strong><br/>Search the local package index and compare installed versions with the signed repository snapshot.</td>
+</tr>
+</table>
 
 ## Hardware and system
 
@@ -103,17 +113,16 @@ The modern bootloader is developed separately in
 
 ## Status and limits
 
-The current development line has booted **Linux 7.4-rc5** on hardware. The **1.39**
-image has completed a normal boot, and the **1.9** UI bundle includes the console
-redesign and Traffic channel-parsing correction. Networking, Wi-Fi, native signed
-upgrades, persistent configuration and SSH identities have been exercised on the
-development board. This is ongoing engineering work, not a blanket production
-qualification of every control or client combination.
+On the RTL9607Cv2 development board, XPKG upgraded **1.46 → 1.47** and verified
+the complete kernel volume by SHA-256 readback. After reboot, both APs, WAN,
+DNS and SSH were up. FleetConntrack was in mode 1 with active hardware flows.
+The LAN and tailnet HTTPS listeners served UI 1.16 on port 443. Tailnet ICMP
+worked with subnet advertisement, exit advertisement and route acceptance off.
 
-Recent fixes cover cross-network skb conntrack ownership, stale shortcut tuple
-validation, DHCP-to-device policy refresh, restoration of the selected accelerator
-mode after configuration changes, and virtual AP creation during configuration
-replay. Hardware acceleration remains part of the supported design.
+Of 656 files compared across the upgrade, only the two XPKG firmware transaction
+records changed. The comparison covered saved settings, TLS credentials, SSH
+files and Tailscale state. It was a single upgrade on the development board.
+The [gallery](docs/screenshots/README.md) uses synthetic telemetry throughout.
 
 Outstanding validation includes long-duration tunnel/forwarding stress, the full
 network isolation and recovery matrix, and board/client-specific radio behavior.
@@ -125,7 +134,7 @@ The management design retains a **20 MiB combined backend PSS ceiling**, with on
 a separately measured temporary Argon2id working region excluded. Resource and
 latency limits are acceptance requirements; screenshots are not proof that those
 gates have passed. See the
-[feature inventory and hardware evidence](https://github.com/martiancomputer/PhoebusBSP-7/blob/codex/publish-rc5-nand-layout/docs/feature-status.md)
+[feature inventory and hardware evidence](docs/feature-status.md)
 for test boundaries and historical measurements.
 
 **BSP-7 is the active development line.**
@@ -135,29 +144,28 @@ belong here and in the shared SDK.
 
 ## Build
 
-The current integration branch contains the kernel, SDK pin and userspace updates
-described above. Clone it together with its pinned submodule:
+Clone the active `main` branch with its pinned SDK.
 
 ```sh
-git clone --recurse-submodules --branch codex/publish-rc5-nand-layout \
+git clone --recurse-submodules --branch main \
   https://github.com/martiancomputer/PhoebusBSP-7.git
 cd PhoebusBSP-7
 git submodule update --init --recursive
 ```
 
-Install the host build prerequisites:
+Install the basic host tools. The access guard requires Go 1.23 or later.
 
 ```sh
 # Arch / Artix
-sudo pacman -S base-devel bc uboot-tools xz flex bison
+sudo pacman -S base-devel bc uboot-tools xz flex bison go
 
 # Debian / Ubuntu
-sudo apt install build-essential bc u-boot-tools xz-utils flex bison
+sudo apt install build-essential bc u-boot-tools xz-utils flex bison golang-go
 ```
 
 The build fetches the cross-toolchain and pinned dependencies. Additional
 userspace dependencies and vendor source requirements are documented in the
-[SDK userspace guide](https://github.com/martiancomputer/Phoebus-SDK/blob/codex/rc5-nand-layout/docs/userspace.md).
+[SDK userspace guide](https://github.com/martiancomputer/Phoebus-SDK/blob/master/docs/userspace.md).
 Keep provisioning secrets in ignored local configuration.
 
 ```sh
@@ -218,7 +226,11 @@ It preserves rootdata. It does not format NAND or install U-Boot.
 programming can require RAM recovery. Initial stock-to-custom layout migration
 is a separate board-specific operation and is not a routine XPKG upgrade.
 
-Read the [XPKG commands and firmware safeguards](https://github.com/martiancomputer/Phoebus-SDK/blob/codex/rc5-nand-layout/xpkg/README.md)
+A package upgrade and a firmware upgrade are separate operations. Run `xpkg -Q`
+to inspect installed versions and `xpkg -Sy` to refresh the catalog alone.
+`xpkg -Syu` also upgrades packages.
+
+Read the [XPKG commands and firmware safeguards](https://github.com/martiancomputer/Phoebus-SDK/blob/master/xpkg/README.md)
 before installation. UI bundles can be updated separately from the kernel.
 
 ## Source map and engineering guides
@@ -230,11 +242,11 @@ before installation. UI bundles can be updated separately from the kernel.
 | [`overlay/`](overlay/) | Platform and kernel-version-specific adaptations |
 | [`tools/`](tools/) | Build checks, source regressions, TFTP and diagnostic tools |
 | [`sdk/`](sdk/) | Pinned shared vendor code, management, services and package manager |
-| [Management UI source](https://github.com/martiancomputer/Phoebus-SDK/tree/codex/rc5-nand-layout/management/ui) | HTML, CSS, JavaScript and local SVG instruments |
-| [NAND read path](https://github.com/martiancomputer/PhoebusBSP-7/blob/codex/publish-rc5-nand-layout/docs/nand-read.md) | DMA ownership, BCH, pipelining and read validation |
-| [Memory profiling](https://github.com/martiancomputer/PhoebusBSP-7/blob/codex/publish-rc5-nand-layout/docs/memory-profiling.md) | Kernel memory accounting and measured reclamation |
-| [CPU frequency and timekeeping](https://github.com/martiancomputer/PhoebusBSP-7/blob/codex/publish-rc5-nand-layout/docs/cpufreq-lx-timing.md) | Frequency transition and independent timer work |
-| [Feature preservation](https://github.com/martiancomputer/PhoebusBSP-7/blob/codex/publish-rc5-nand-layout/docs/feature-status.md) | Implemented features, gaps and hardware evidence |
+| [Management UI source](https://github.com/martiancomputer/Phoebus-SDK/tree/master/management/ui) | HTML, CSS, JavaScript and local SVG instruments |
+| [NAND read path](docs/nand-read.md) | DMA ownership, BCH, pipelining and read validation |
+| [Memory profiling](docs/memory-profiling.md) | Kernel memory accounting and measured reclamation |
+| [CPU frequency and timekeeping](docs/cpufreq-lx-timing.md) | Frequency transition and independent timer work |
+| [Feature preservation](docs/feature-status.md) | Implemented features, gaps and hardware evidence |
 
 ## Contributing
 

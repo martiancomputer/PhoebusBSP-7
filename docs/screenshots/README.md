@@ -1,48 +1,86 @@
-# Console screenshots
+# Phoebus Management 1.16
 
-Captured on 2026-12-12 from the management UI in SDK commit
-`9b9e827a46afd8e1876b545fe994b4c3c1a5a99c` (UI bundle 1.9).
+**Firmware 1.47** · [SDK source](https://github.com/martiancomputer/Phoebus-SDK/tree/7843dff5d600c21d49dcf355727adb5d7fe30ec3/management/ui) · [BSP-7](../../README.md)
 
-The desktop originals use a **3840 × 2160 virtual browser viewport**. README
-previews use tighter browser captures of the content or a 1920 × 1080 login
-viewport. These are direct browser screenshots, with no generated replacement
-artwork, altered controls or retouched measurements.
+These captures use the shipped HTML, CSS and JavaScript in an isolated browser.
+Each 1920 × 1080 preview links to a 3840 × 2160 capture. The browser rendered
+a 1920 × 1080 CSS viewport at 2× pixel density.
 
-## Resource monitor
+The local API fixture supplies synthetic telemetry, documentation addresses,
+example clients and terminal output. These images illustrate the interface.
+Use the [hardware verification notes](../../README.md#status-and-limits) for
+observations from a physical board.
 
-[![Four logical CPU traces, memory, temperature and system load](resource-monitor.jpg)](resource-monitor-4k.jpg)
+## Observe
 
-## Sign-in
+### Resource monitor
 
-[![Administrator password login](login.jpg)](login-4k.jpg)
+Follow four logical CPU traces alongside memory, SoC temperature and load.
 
-## Traffic
+[![Resource monitor in Phoebus Management](resource-monitor.jpg)](resource-monitor-4k.jpg)
 
-[![WAN throughput and system/network instrumentation](traffic.jpg)](traffic-4k.jpg)
+### Traffic
 
-## Radio settings
+Compare WAN download and upload history with link state, radio activity and hardware flows.
 
-[![Dual-band channel, width and transmit-power configuration](radio-settings.jpg)](radio-settings-4k.jpg)
+[![Traffic in Phoebus Management](traffic.jpg)](traffic-4k.jpg)
 
-## Data and privacy
+### Topology
 
-All telemetry and configuration values shown here are **synthetic examples**,
-provided by a local development fixture through the existing API response shapes.
-The UI assets are the same assets used by the firmware. No production router
-configuration was changed to produce these screenshots.
+Follow a client from its network to direct WAN, a WireGuard profile or a Tailscale exit.
 
-Example network addresses use documentation/benchmark ranges; client names and
-SSIDs are generic. No real host names, MAC addresses, passwords, SSH keys, VPN
-identity or account information is included. Unreported sensors and unsupported
-statistics retain their normal unavailable display.
+[![Topology in Phoebus Management](topology.jpg)](topology-4k.jpg)
 
-The plotted values are illustrations of the interface. They are not measurements
-of RAM consumption, latency, radio range, CPU overhead or forwarding throughput.
-The fixture and capture-session files are private development artifacts and are
-not firmware components. Screenshots are documentation assets, outside the
-firmware's management asset directory and packaging inputs.
+## Configure
 
-For future captures, serve the current UI with sanitized fixture responses,
-allow the normal telemetry stream to populate history, check the displayed
-connection state, and capture through the browser at the stated viewport size.
-Do not insert fabricated readings into a live router or publish live sessions.
+### Radio settings
+
+Compare requested and operating width, then inspect power, beamforming and OFDMA by band.
+
+[![Radio settings in Phoebus Management](radio-settings.jpg)](radio-settings-4k.jpg)
+
+### Performance
+
+Inspect the shared CPUFreq policy, governor, clocksource and measured temperature.
+
+[![Performance in Phoebus Management](performance.jpg)](performance-4k.jpg)
+
+## Access and remote administration
+
+### Sign in
+
+The local management console uses a self-signed HTTPS certificate and Argon2id authentication.
+
+[![Sign in in Phoebus Management](login.jpg)](login-4k.jpg)
+
+### Tailscale
+
+Manage peers, route advertisements, exit nodes and incoming connections independently.
+
+[![Tailscale in Phoebus Management](tailscale.jpg)](tailscale-4k.jpg)
+
+### Access & SSH
+
+Set session limits and choose which accounts may connect over the tailnet.
+
+[![Access & SSH in Phoebus Management](access-ssh.jpg)](access-ssh-4k.jpg)
+
+### Terminal
+
+The optional WebShell runs under a dedicated unprivileged account.
+
+[![Terminal in Phoebus Management](terminal.jpg)](terminal-4k.jpg)
+
+## Maintain
+
+### Storage
+
+See boot, environment, kernel, persistent data, usable space and UBI overhead on the same chart.
+
+[![Storage in Phoebus Management](storage.jpg)](storage-4k.jpg)
+
+### Packages & updates
+
+Search the local package index and compare installed versions with the signed repository snapshot.
+
+[![Packages & updates in Phoebus Management](packages.jpg)](packages-4k.jpg)
