@@ -2,19 +2,30 @@
 
 **Linux router firmware for the Realtek RTL9607C and RTL9607Cv2**
 
+<p align="center">
+  <a href="https://github.com/martiancomputer/PhoebusBSP-7/raw/refs/heads/main/docs/media/phoebus-1.47.mp4">
+    <picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/martiancomputer/PhoebusBSP-7/main/docs/screenshots/resource-monitor.jpg">
+      <img src="docs/media/phoebus-1.47.webp" width="100%" alt="Phoebus 1.47 demo showing live traffic, dual-band Wi-Fi, client routing, CPU presets and signed updates">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/martiancomputer/PhoebusBSP-7/raw/refs/heads/main/docs/media/phoebus-1.47.mp4"><strong>Download the silent demo</strong></a> · 66 seconds · 1080p MP4 · <a href="docs/screenshots/README.md">4K screenshots</a>
+</p>
+
+**Firmware 1.47** · **Linux 7.4-rc5** · **Management UI 1.16** · **MIPS32r2**
+
+[Console tour](#the-console) · [Hardware verification](#status-and-limits) · [Build](#build) · [Upgrades](#boot-persistence-and-updates)
+
 Phoebus brings a current kernel, hardware forwarding and an administrator-controlled
 userspace to a router with 256 MiB of RAM. Trace a client's route, change how a
 radio operates and upgrade the kernel while keeping the same configuration and
 SSH identity. The source for the board port, services and console is here and in
 the [shared SDK](https://github.com/martiancomputer/Phoebus-SDK).
 
-**Firmware 1.47** · **Linux 7.4-rc5** · **Management UI 1.16** · **MIPS32r2**
-
-[Console tour](#the-console) · [4K gallery](docs/screenshots/README.md) · [Hardware verification](#status-and-limits) · [Build](#build) · [Upgrades](#boot-persistence-and-updates)
-
-[![Resource monitor in Phoebus Management](docs/screenshots/resource-monitor.jpg)](docs/screenshots/resource-monitor-4k.jpg)
-
-*The shipped UI with synthetic readings and client identities. Select any screenshot for the 4K original.*
+*The demo and screenshots use the shipped UI with synthetic readings and example clients.*
 
 ## What we are building
 
@@ -35,6 +46,8 @@ The HTTP listener redirects to HTTPS. On first use, compare the certificate
 fingerprint with `mgmtctl fingerprint` on a trusted console.
 
 ### Observe
+
+[![Resource monitor in Phoebus Management](docs/screenshots/resource-monitor.jpg)](docs/screenshots/resource-monitor-4k.jpg)
 
 Start with **Traffic** to see when throughput changes. Open **Topology** to
 identify the client and inspect its route. **Events** collects logins, leases
