@@ -1,0 +1,48 @@
+--- a/drivers/net/wireless/realtek/rtl8192cd/core/core_hw.h
++++ b/drivers/net/wireless/realtek/rtl8192cd/core/core_hw.h
+@@ -184,7 +184,16 @@
+     unsigned char        buf_type_amsdu[WLAN_HAL_TX_AMSDU_MAX_NUM];
+     void                *buf_pframe_amsdu[WLAN_HAL_TX_AMSDU_MAX_NUM];
++    /* This SDK's direct DMA path does not consume per-subframe DMA
++     * bookkeeping. Keep it for PCI unmap, SWPS and airtime accounting.
++     * Packet pointers and types always remain available for recycling. */
++#if defined(CONFIG_RTL9607C) && defined(CONFIG_WLAN_HAL_8192FE) && \
++    defined(USE_RTL8186_SDK) && !defined(AP_SWPS_OFFLOAD) && \
++    !defined(SW_TXQ_ATF) && !defined(CONFIG_USB_HCI) && !defined(CONFIG_SDIO_HCI)
++#define RTL8192CD_COMPACT_AMSDU
++#else
+     unsigned int        buf_paddr_amsdu[WLAN_HAL_TX_AMSDU_MAX_NUM];
+     unsigned int        buf_len_amsdu[WLAN_HAL_TX_AMSDU_MAX_NUM];
+     unsigned int amsdubuf_len[WLAN_HAL_TX_AMSDU_MAX_NUM];
++#endif
+ #endif
+ 
+--- a/drivers/net/wireless/realtek/rtl8192cd/core/8192cd_core_tx.c
++++ b/drivers/net/wireless/realtek/rtl8192cd/core/8192cd_core_tx.c
+@@ -980,6 +980,8 @@
+     pdescinfo->buf_type_amsdu[pdescinfo->amsdu_num] = _SKB_FRAME_TYPE_;
+     pdescinfo->buf_pframe_amsdu[pdescinfo->amsdu_num] = txcfg->pframe;
++#ifndef RTL8192CD_COMPACT_AMSDU
+     pdescinfo->buf_paddr_amsdu[pdescinfo->amsdu_num]=get_desc(cur_txbd_amsdu->TXBD_ELE[pdescinfo->amsdu_num].Dword1);
+     pdescinfo->buf_len_amsdu[pdescinfo->amsdu_num]=get_desc(cur_txbd_amsdu->TXBD_ELE[pdescinfo->amsdu_num].Dword0) & 0xffff;
++#endif
+     pdescinfo->amsdu_num++;
+ #endif
+@@ -1565,6 +1567,8 @@
+ //		AMSDU_DBG_PRINT("%s %d pframe %p\n", __func__, __LINE__, txcfg->pframe);
+                 pdescinfo->buf_pframe_amsdu[0]  = txcfg->pframe;
++#ifndef RTL8192CD_COMPACT_AMSDU
+                 pdescinfo->buf_paddr_amsdu[0]=get_desc(cur_txbd_amsdu->TXBD_ELE[0].Dword1);
+                 pdescinfo->buf_len_amsdu[0]=get_desc(cur_txbd_amsdu->TXBD_ELE[0].Dword0) & 0xffff;
++#endif
+                 
+                 pdescinfo->buf_type[0] = _RESERVED_FRAME_TYPE_;
+@@ -8372,6 +8376,8 @@
+ 				pdescinfo->buf_type_amsdu[0]    = txcfg->fr_type;
+                 pdescinfo->buf_pframe_amsdu[0]  = txcfg->pframe;
++#ifndef RTL8192CD_COMPACT_AMSDU
+ 				pdescinfo->buf_paddr_amsdu[0]=get_desc(cur_txbd_amsdu->TXBD_ELE[0].Dword1);
+ 				pdescinfo->buf_len_amsdu[0]=get_desc(cur_txbd_amsdu->TXBD_ELE[0].Dword0) & 0xffff;
++#endif
+                 
+                 pdescinfo->buf_type[0] = _RESERVED_FRAME_TYPE_;

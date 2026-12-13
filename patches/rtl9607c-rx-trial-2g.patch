@@ -1,0 +1,17 @@
+--- a/drivers/net/wireless/realtek/rtl8192cd/8192cd_cfg.h
++++ b/drivers/net/wireless/realtek/rtl8192cd/8192cd_cfg.h
+@@ -4323,13 +4323,13 @@
+ #define NUM_RX_DESC         2048
+ #define MAX_RX_BUF_LEN      8800
+ #define NUM_RX_DESC_2G      1024
+ #define MAX_RX_BUF_LEN_1    4400
+ #else /* single band, NUM_RX_DESC and NUM_RX_DESC_2G should be the same*/
+ #define NUM_TX_DESC         1024
+-#define NUM_RX_DESC         768
++#define NUM_RX_DESC         512
+ #define MAX_RX_BUF_LEN      4400
+ #define NUM_RX_DESC_2G      NUM_RX_DESC
+ #define MAX_RX_BUF_LEN_1    MAX_RX_BUF_LEN
+ #endif
+ 
+ #if defined(CONCURRENT_MODE)

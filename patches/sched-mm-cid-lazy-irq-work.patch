@@ -1,0 +1,58 @@
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -10892,6 +10892,8 @@
+ 	return true;
+ }
+ 
++static void mm_cid_irq_work(struct irq_work *work);
++
+ static inline void mm_update_cpus_allowed(struct mm_struct *mm, const struct cpumask *affmsk)
+ {
+ 	struct cpumask *mm_allowed;
+@@ -10906,6 +10908,9 @@
+ 	 */
+ 	mc = &mm->mm_cid;
+ 	guard(raw_spinlock)(&mc->lock);
++	/* Pair with the last user's locked teardown below. */
++	if (!mc->users)
++		return;
+ 	mm_allowed = mm_cpus_allowed(mm);
+ 	weight = cpumask_weighted_or(mm_allowed, mm_allowed, affmsk);
+ 	if (weight == mc->nr_cpus_allowed)
+@@ -10928,6 +10933,11 @@
+ 
+ 	/* Queue the irq work, which schedules the real work */
+ 	mc->update_deferred = true;
++	/* Only this site can publish CID irq_work. Install the callback
++	 * once under mc->lock and retain it even after the work completes.
++	 */
++	if (!mc->irq_work.func)
++		mc->irq_work.func = mm_cid_irq_work;
+ 	irq_work_queue(&mc->irq_work);
+ }
+ 
+@@ -11166,6 +11176,15 @@
+ 				mm_cid_transit_to_task(t, this_cpu_ptr(mm->mm_cid.pcpu));
+ 			/* Ignore mode change. There is nothing to do. */
+ 			sched_mm_cid_remove_user(t);
++			/*
++			 * On platforms without an irq_work interrupt, sync
++			 * includes a full RCU grace period. No producer has
++			 * ever queued work for this mm if func is still NULL.
++			 * Testing busy or update_deferred would be unsafe:
++			 * a callback may still be returning after either clears.
++			 */
++			if (!mm->mm_cid.irq_work.func)
++				return;
+ 		}
+ 	}
+ 
+@@ -11239,7 +11258,7 @@
+ 	mm->mm_cid.update_deferred = 0;
+ 	raw_spin_lock_init(&mm->mm_cid.lock);
+ 	mutex_init(&mm->mm_cid.mutex);
+-	mm->mm_cid.irq_work = IRQ_WORK_INIT_HARD(mm_cid_irq_work);
++	mm->mm_cid.irq_work = IRQ_WORK_INIT_HARD(NULL);
+ 	INIT_WORK(&mm->mm_cid.work, mm_cid_work_fn);
+ 	INIT_HLIST_HEAD(&mm->mm_cid.user_list);
+ 	cpumask_copy(mm_cpus_allowed(mm), &p->cpus_mask);

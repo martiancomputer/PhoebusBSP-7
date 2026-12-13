@@ -75,6 +75,7 @@
 #include <rtk/epon.h>
 #include <common/type.h>
 #include <rtk/intr.h>
+#include <linux/rtl9607c-wan.h>
 #include <module/intr_bcaster/intr_bcaster.h>
 #endif
 
@@ -786,35 +787,49 @@ struct netif_carrier_dev_mapping
 
 struct netif_carrier_dev_mapping LCDev_mapping[SW_PORT_NUM];
 
-static void gmacintr_notifier_link_change(intrBcasterMsg_t	*pMsgData)
+/* Interrupt broadcasts run on separate work items. They may be delivered
+ * out of order or before a port is opened. Serialize the hardware snapshot
+ * with the initial ndo_open snapshot; never trust a late edge over the MAC.
+ * Both callers are in process context (blocking notifier and RTNL).
+ */
+static DEFINE_MUTEX(rtl_link_lock);
+
+static void rtl_refresh_link(unsigned int port, unsigned int edge)
 {
-#if 0
-    printk(KERN_CONT "intrType	= %d\n", pMsgData->intrType);
-    printk(KERN_CONT "intrSubType	= %u\n", pMsgData->intrSubType);
-    printk(KERN_CONT "intrBitMask	= %u\n", pMsgData->intrBitMask);
-    printk(KERN_CONT "intrStatus	= %d\n", pMsgData->intrStatus);
-#endif
+	struct net_device *dev;
+	rtk_port_linkStatus_t link;
+	bool up;
 
-	if(!IS_LAN_PORT(pMsgData->intrBitMask))
+	if (port >= SW_PORT_NUM)
 		return;
+	mutex_lock(&rtl_link_lock);
+	dev = READ_ONCE(LCDev_mapping[port].phy_dev);
+	if (!dev || READ_ONCE(DEVPRIV(dev)->txPortMask) != BIT(port))
+		goto out;
+	if (rtk_port_link_get(port, &link) == RT_ERR_OK)
+		up = link == PORT_LINKUP;
+	else if (edge == INTR_STATUS_LINKUP || edge == INTR_STATUS_LINKDOWN)
+		up = edge == INTR_STATUS_LINKUP;
+	else
+		goto out;
 
-	if(pMsgData->intrType == MSG_TYPE_LINK_CHANGE) // Link Change Interrupt
-	{
-		if(pMsgData->intrBitMask < SW_PORT_NUM)
-		{
-			if(pMsgData->intrSubType == 1U && !netif_carrier_ok(LCDev_mapping[pMsgData->intrBitMask].phy_dev)) // Link Up
-			{
-				netif_carrier_on(LCDev_mapping[pMsgData->intrBitMask].phy_dev);
-				LCDev_mapping[pMsgData->intrBitMask].status = (u8)1;
-			}
-			else if (pMsgData->intrSubType == 2U && netif_carrier_ok(LCDev_mapping[pMsgData->intrBitMask].phy_dev)) //Link Down
-			{
-				netif_carrier_off(LCDev_mapping[pMsgData->intrBitMask].phy_dev);
-				LCDev_mapping[pMsgData->intrBitMask].status = (u8)0;
-			}
-			else printk(KERN_CONT "something error ?!\n");
-		}
+	WRITE_ONCE(LCDev_mapping[port].status, (u8)up);
+	if (up != netif_carrier_ok(dev)) {
+		if (up)
+			netif_carrier_on(dev);
+		else
+			netif_carrier_off(dev);
 	}
+out:
+	mutex_unlock(&rtl_link_lock);
+}
+
+static void gmacintr_notifier_link_change(intrBcasterMsg_t *msg)
+{
+	if (!msg || msg->intrType != MSG_TYPE_LINK_CHANGE ||
+	    !IS_LAN_PORT(msg->intrBitMask))
+		return;
+	rtl_refresh_link(msg->intrBitMask, msg->intrSubType);
 }
 // Handle Link Change Interrupt for Netlink
 static intrBcasterNotifier_t GMAClinkChangeNotifier = {
@@ -823,35 +838,12 @@ static intrBcasterNotifier_t GMAClinkChangeNotifier = {
 };
 
 #if defined(CONFIG_ETHWAN_USE_USB_SGMII) || defined(CONFIG_ETHWAN_USE_PCIE1_SGMII)
-static void gmacintr_notifier_ethwan_link_change(intrBcasterMsg_t	*pMsgData)
+static void gmacintr_notifier_ethwan_link_change(intrBcasterMsg_t *msg)
 {
-#if 0
-    printk(KERN_CONT "intrType	= %d\n", pMsgData->intrType);
-    printk(KERN_CONT "intrSubType	= %u\n", pMsgData->intrSubType);
-    printk(KERN_CONT "intrBitMask	= %u\n", pMsgData->intrBitMask);
-    printk(KERN_CONT "intrStatus	= %d\n", pMsgData->intrStatus);
-#endif
-
-	if(!IS_WAN_PORT(pMsgData->intrBitMask))
+	if (!msg || msg->intrType != MSG_TYPE_LINK_CHANGE ||
+	    !IS_WAN_PORT(msg->intrBitMask))
 		return;
-
-	if(pMsgData->intrType == MSG_TYPE_LINK_CHANGE) // Link Change Interrupt
-	{
-		if(pMsgData->intrBitMask < SW_PORT_NUM && pMsgData->intrBitMask >= 0)
-		{
-			if(pMsgData->intrSubType == 1U && !netif_carrier_ok(LCDev_mapping[pMsgData->intrBitMask].phy_dev) // Link Up
-			{
-				netif_carrier_on(LCDev_mapping[pMsgData->intrBitMask].phy_dev);
-				LCDev_mapping[pMsgData->intrBitMask].status = 1;
-			}
-			else if (pMsgData->intrSubType == 2U && netif_carrier_ok(LCDev_mapping[pMsgData->intrBitMask].phy_dev)) //Link Down
-			{
-				netif_carrier_off(LCDev_mapping[pMsgData->intrBitMask].phy_dev);
-				LCDev_mapping[pMsgData->intrBitMask].status = 0;
-			}
-			else printk("something error ?!\n");
-		}
-	}
+	rtl_refresh_link(msg->intrBitMask, msg->intrSubType);
 }
 // Handle Link Change Interrupt for Netlink
 static intrBcasterNotifier_t GMACethwanStateChangeNotifier = {
@@ -6477,6 +6469,19 @@ static int re8670_open (struct net_device *dev)
 	    }
 	}
 #endif
+#ifdef CONFIG_RTL8686_SWITCH
+	/* Reconcile a link already up at notifier registration, including
+	 * a negotiated SDS0 WAN retained across accelerator initialization. */
+	{
+		u32 mask = READ_ONCE(DEVPRIV(dev)->txPortMask);
+
+		if (mask == BIT(APOLLOPRO_SGMII0_PORT) &&
+		    READ_ONCE(LCDev_mapping[APOLLOPRO_SGMII0_PORT].phy_dev) == dev)
+			rtl9607c_wan_link_open();
+		if (is_power_of_2(mask) && IS_LAN_PORT(__ffs(mask)))
+			rtl_refresh_link(__ffs(mask), 0);
+	}
+#endif
 	netif_start_queue(dev);
 
 	return 0;
@@ -6932,43 +6937,53 @@ static void rtl_ethtool_get_drvinfo(struct net_device *dev, struct ethtool_drvin
 
 static u32 rtl_ethtool_get_port_link(struct net_device *dev)
 {
-	//unsigned int i;
-	u32 txportmask = DEVPRIV(dev)->txPortMask;
-	rtk_port_linkStatus_t LinkStatus;
-	int portnum;
+	u32 mask = READ_ONCE(DEVPRIV(dev)->txPortMask);
+	rtk_port_linkStatus_t status;
 
-	if(txportmask == 0){//eth0, always link, have problem?
-		return 1;
-	}
-#if 0
-	for(i=0;i<SW_PORT_NUM;i++){
-		if(txportmask & (1<<i)){
-			//return get_port_link(i);//first match bit
-			return 1;
-		}
-	}
-#endif
-	//krammer change to default link up
-	//return 0;//default link down
-	for(portnum = 0; portnum < SW_PORT_NUM; ++portnum)
-	{
-		if(txportmask & (1 << portnum))
-			break;
-	}
-
-	if(rtk_port_link_get(portnum, &LinkStatus) != RT_ERR_OK){
-		printk(KERN_CONT "\n %s %d\n", __FUNCTION__, __LINE__);
-	}
-#if 0
-	if (0 == LinkStatus)
-		printk(KERN_CONT "port %d is down.\n", portnum);
-	else if (1 == LinkStatus)
-		printk(KERN_CONT "port %d is up.\n", portnum);
-	else
-		printk(KERN_CONT "port %d is chaos\n", portnum);
-#endif
-	return LinkStatus;//default link down
+	if (!mask || __ffs(mask) >= SW_PORT_NUM)
+		return netif_carrier_ok(dev);
+	if (rtk_port_link_get(__ffs(mask), &status) != RT_ERR_OK)
+		return netif_carrier_ok(dev);
+	return status == PORT_LINKUP;
 }
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 6, 0)
+static int rtl_ethtool_get_link_ksettings(struct net_device *dev,
+					  struct ethtool_link_ksettings *cmd)
+{
+	u32 mask = READ_ONCE(DEVPRIV(dev)->txPortMask);
+	rtk_port_speed_t speed;
+	rtk_port_duplex_t duplex;
+	rtk_port_linkStatus_t link;
+	unsigned int port;
+
+	/* Only a one-to-one copper LAN mapping has a negotiated PHY mode.
+	 * The CPU, WAN SerDes and aggregate netdevs cannot use this decoder. */
+	if (!is_power_of_2(mask) || mask > BIT(3))
+		return -EOPNOTSUPP;
+	port = __ffs(mask);
+	cmd->base.port = PORT_TP;
+	cmd->base.speed = SPEED_UNKNOWN;
+	cmd->base.duplex = DUPLEX_UNKNOWN;
+	if (rtk_port_link_get(port, &link) != RT_ERR_OK)
+		return -EIO;
+	if (link != PORT_LINKUP)
+		return 0;
+	if (rtk_port_speedDuplex_get(port, &speed, &duplex) != RT_ERR_OK)
+		return -EIO;
+	switch (speed) {
+	case PORT_SPEED_10M: cmd->base.speed = SPEED_10; break;
+	case PORT_SPEED_100M: cmd->base.speed = SPEED_100; break;
+	case PORT_SPEED_1000M: cmd->base.speed = SPEED_1000; break;
+	default: return -EOPNOTSUPP;
+	}
+	if (duplex == PORT_FULL_DUPLEX)
+		cmd->base.duplex = DUPLEX_FULL;
+	else if (duplex == PORT_HALF_DUPLEX)
+		cmd->base.duplex = DUPLEX_HALF;
+	return 0;
+}
+#endif
 
 #if (LINUX_VERSION_CODE <= KERNEL_VERSION(4,4,0))
 static int rtl_ethtool_get_settings(struct net_device *dev, struct ethtool_cmd *ecmd)
@@ -7197,7 +7212,9 @@ static int rtl_ethtool_get_sset_count(struct net_device *dev, int sset)
 static const struct ethtool_ops rtl_ethtool_ops = {
 	.get_drvinfo		= rtl_ethtool_get_drvinfo,
 	.get_link 			= rtl_ethtool_get_port_link,
-#if defined(CONFIG_RTL8686_SWITCH) && (LINUX_VERSION_CODE <= KERNEL_VERSION(4,4,0))
+#if defined(CONFIG_RTL8686_SWITCH) && LINUX_VERSION_CODE >= KERNEL_VERSION(4, 6, 0)
+	.get_link_ksettings	= rtl_ethtool_get_link_ksettings,
+#elif defined(CONFIG_RTL8686_SWITCH) && (LINUX_VERSION_CODE <= KERNEL_VERSION(4,4,0))
 	.get_settings 		= rtl_ethtool_get_settings,
 	.set_settings       = rtl_ethtool_set_settings,
 #endif

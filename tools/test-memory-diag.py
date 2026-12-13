@@ -66,4 +66,18 @@ assert static[0]['symbol_union_bytes']==4096 # aliases must not double count
 assert static[0]['padding_or_unsized_bytes']==2048
 assert static[1]['symbol_union_bytes']==2048
 assert all(s['name']!='freed_init' for obj in static for s in obj['largest_symbols'])
+# A page-aligned early pool in the middle of BSS was returned to the buddy.
+split=diag.replace('0x4000 0x4800 bytes=2048','0x4000 0x7800 bytes=14336')
+split=split.replace('reserved kernel-bss 0x4000 0x5000 pages=1',
+                    'reserved kernel-bss 0x4000 0x5000 pages=1\nreserved kernel-bss 0x7000 0x8000 pages=1')
+split=split.replace('owner_pages kernel-bss 1','owner_pages kernel-bss 2')
+split=split.replace('physical=14 valid=14 invalid=0 reserved=6','physical=15 valid=15 invalid=0 reserved=7')
+syms='80004000 00003800 b spanning\n80005000 00001000 b released\n80004000 00001000 b alias\n'
+live=module.build_report(split,symbols=syms)['static_symbol_accounting'][1]
+assert live['resident_bytes']==live['symbol_union_bytes']==6144
+assert live['nonresident_bytes']==8192 and live['padding_or_unsized_bytes']==0
+assert [(s['name'],s['live_bytes']) for s in live['largest_symbols']]==[('spanning',6144),('alias',4096)]
+try:module.build_report(diag,flags=flags[:-8])
+except ValueError:pass
+else:raise AssertionError('missing last page of flags accepted')
 print('PASS live reserved/managed reconciliation, stale-init exclusion, shared pages, overlapping boot origins, unrelated-call rejection, kpageflags RESERVED bit/endian and malformed captures')

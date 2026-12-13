@@ -8,9 +8,17 @@
 # then configures, builds, and packages a U-Boot image.
 #
 # Usage: ./build.sh              # full build -> images/
+#        PROFILE_MEMORY=1 ./build.sh # allocation tags + page-owner stacks
 #        KVER=<version> ./build.sh # another release needs matching overlay review
 set -e
 export PERSISTENT_CONFIG="${PERSISTENT_CONFIG:-1}"
+PROFILE_MEMORY=${PROFILE_MEMORY:-0}
+case "$PROFILE_MEMORY" in 0|1) ;; *) echo 'PROFILE_MEMORY must be 0 or 1' >&2; exit 1 ;; esac
+RX_TRIAL=${RX_TRIAL:-off}
+case "$PROFILE_MEMORY:$RX_TRIAL" in
+    *:off|1:2g|1:5g|1:both) ;;
+    *) echo 'RX_TRIAL must be off, or 2g, 5g or both with PROFILE_MEMORY=1' >&2; exit 1 ;;
+esac
 NAND_LAYOUT=${NAND_LAYOUT:-single}
 case "$NAND_LAYOUT" in slot1|single) ;; *) echo 'NAND_LAYOUT must be slot1 or single' >&2; exit 1 ;; esac
 
@@ -150,8 +158,18 @@ fi
 python3 -I "$SDK/tests/wireless-static-dedup.py" --check-only
 python3 "$BSP/tools/embed-radio-calibration.py" "$K" ${RADIO_CALIBRATION_JSON:+"$RADIO_CALIBRATION_JSON"}
 patch -d "$K" -p1 < "$BSP/patches/proc-entry-inode-id.patch"
+patch --batch --forward --fuzz=0 -d "$K" -p1 < "$BSP/patches/rtl9607c-igmp-proc-api.patch"
 patch --batch --forward --fuzz=0 -d "$K" -p1 < "$BSP/patches/kmemleak-boot-pool-reclaim.patch"
+patch --batch --forward --fuzz=0 -d "$K" -p1 < "$BSP/patches/sched-mm-cid-lazy-irq-work.patch"
 patch --batch --forward --fuzz=0 -d "$K" -p1 < "$BSP/patches/rtl9607c-runtime-sections-keep.patch"
+patch --batch --forward --fuzz=0 -d "$K" -p1 < "$BSP/patches/rtl9607c-ubifs-zstd-on-demand.patch"
+patch --batch --forward --fuzz=0 -d "$K" -p1 < "$BSP/patches/rtl9607c-compact-amsdu.patch"
+# The combined trial keeps the 1.52 5 GHz pool when testing 2.4 GHz.
+for band in 5g 2g; do
+    if [ "$RX_TRIAL" = "$band" ] || [ "$RX_TRIAL" = both ]; then
+        patch --batch --forward --fuzz=0 -d "$K" -p1 < "$BSP/patches/rtl9607c-rx-trial-$band.patch"
+    fi
+done
 
 # --- 5. rootfs (BEFORE the kernel: the initramfs is baked in during the kernel build) ---
 if [ -z "$SKIP_USERSPACE" ]; then
@@ -197,6 +215,9 @@ else
 fi
 if [ "${CPUFREQ_SCAFFOLD:-0}" = 1 ]; then
     (cd "$K" && scripts/kconfig/merge_config.sh -m .config "$BSP/configs/cpufreq.config")
+fi
+if [ "$PROFILE_MEMORY" = 1 ]; then
+    (cd "$K" && scripts/kconfig/merge_config.sh -m .config "$BSP/configs/memory-profile.config")
 fi
 # Point the built-in initramfs at the rootfs we just built. This overrides any
 # CONFIG_INITRAMFS_SOURCE value in the committed config (which must NOT carry a
@@ -255,6 +276,9 @@ rm -f "$K/usr/initramfs_data.cpio" "$K/usr/initramfs_data.cpio.lz4" \
 make -C "$K" -j"$JOBS" "uImage.$BOOT_COMPRESSION"
 
 # --- 7. package ---
+if [ "$PROFILE_MEMORY" = 1 ]; then
+    python3 "$BSP/tools/check-memory-profile.py" "$K/arch/mips/boot/uImage.$BOOT_COMPRESSION"
+fi
 # (initramfs is baked in via CONFIG_INITRAMFS_SOURCE; for a separate squashfs+vm.img
 #  use the SDK image tools — see README)
 python3 "$BSP/tools/check-kernel-image.py" "$K/arch/mips/boot/uImage.$BOOT_COMPRESSION" \

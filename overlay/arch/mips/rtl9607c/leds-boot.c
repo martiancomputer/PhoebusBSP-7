@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Boot LED indication; userspace takes ownership after the flash/off cycle. */
+#include <linux/completion.h>
 #include <linux/device.h>
 #include <linux/leds.h>
 #include <linux/module.h>
@@ -11,6 +12,7 @@
 struct phoebus_boot_leds {
 	struct led_classdev *led[7];
 	struct delayed_work work;
+	struct completion handed_off;
 	unsigned int phase;
 	bool ready;
 	bool on;
@@ -32,6 +34,7 @@ static void boot_led_work(struct work_struct *work)
 	} else if (READ_ONCE(boot->ready)) {
 		led_set_brightness_sync(boot->led[0], LED_FULL);
 		WRITE_ONCE(boot->phase, 3);
+		complete_all(&boot->handed_off);
 		return;
 	} else {
 		boot->on = !boot->on;
@@ -55,7 +58,11 @@ static ssize_t userspace_ready_store(struct device *dev,
 	bool ready;
 	if (kstrtobool(buf, &ready) || !ready)
 		return -EINVAL;
+	/* The final worker owns the last kernel LED write. A successful write
+	 * to userspace_ready is the acknowledgement, including repeated opens. */
 	WRITE_ONCE(boot->ready, true);
+	if (!wait_for_completion_timeout(&boot->handed_off, msecs_to_jiffies(2000)))
+		return -ETIMEDOUT;
 	return count;
 }
 static DEVICE_ATTR_RW(userspace_ready);
@@ -94,6 +101,7 @@ static int boot_led_probe(struct platform_device *pdev)
 			return dev_err_probe(dev, PTR_ERR(boot->led[i]),
 					     "LED %d not available\n", i);
 	}
+	init_completion(&boot->handed_off);
 	INIT_DELAYED_WORK(&boot->work, boot_led_work);
 	platform_set_drvdata(pdev, boot);
 	/* Cancel before the devm LED references and state are released. */

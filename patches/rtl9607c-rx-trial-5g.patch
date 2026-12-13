@@ -1,0 +1,17 @@
+--- a/drivers/net/wireless/realtek/g6_wifi_driver/platform/mips_pon/rtw_pltfm_postconf.h
++++ b/drivers/net/wireless/realtek/g6_wifi_driver/platform/mips_pon/rtw_pltfm_postconf.h
+@@ -165,13 +165,13 @@
+ #else
+ #define RTW_RX_BUF_SHARE_FACTOR (1)
+ #endif
+ #define RXQ_0_BASE_BUF_SIZE		(8192)
+ #define RXQ_0_BUF_SIZE			(RXQ_0_BASE_BUF_SIZE * RTW_RX_BUF_SHARE_FACTOR)
+ #define MAX_RX_BD_NUM_RXQ_0_CORE	(256)
+-#define MAX_RX_BUF_NUM_RXQ_0_CORE	(MAX_RX_BD_NUM_RXQ_0_CORE * 3)
++#define MAX_RX_BUF_NUM_RXQ_0_CORE	(MAX_RX_BD_NUM_RXQ_0_CORE * 2)
+ #define RX_BUF_SIZE_RXQ_0_CORE		((RXQ_0_BUF_SIZE - SKB_OVERHEAD)/RTW_RX_BUF_SHARE_FACTOR)
+ 
+ /*rpq, number of rxbd & rxbuf, size of rxbuf*/
+ #define MAX_RX_BD_NUM_RPQ_0_CORE	(64)
+ #define MAX_RX_BUF_NUM_RPQ_0_CORE	(MAX_RX_BD_NUM_RPQ_0_CORE*2)
+ /* Release report maximum packet size is 508B */

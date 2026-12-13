@@ -1,22 +1,58 @@
 # Memory profiling on RTL9607Cv2
 
-The rc5 configuration includes page owner, allocation-site profiling, kmemleak,
-SLUB statistics, stack traces, debugfs and memory-initialization diagnostics.
-Allocation tracking and automatic leak scans are disabled by default.
+## Diagnostic update 1.49
 
-For allocation-site profiling, append `sysctl.vm.mem_profiling=1` to the kernel
-command line. Read `/proc/allocinfo` after boot. Profiling support must be enabled
-at boot before the runtime `vm.mem_profiling` switch can activate tracking.
-
-For page ownership, append `page_owner=on`. As root, mount debugfs and capture
-its page-owner report to RAM or the external logging host.
+This diagnostic variant starts allocation-site and page-owner tracking at boot.
+Use the ordinary board provisioning inputs and add `PROFILE_MEMORY=1` to the
+BSP build. For example, with the 7.4-rc5 sources and the required local
+calibration and signing inputs already available, run
 
 ```sh
-mount -t debugfs -o mode=0700,nosuid,nodev,noexec debugfs /sys/kernel/debug
-cat /sys/kernel/debug/page_owner > /run/page-owner.txt
-cat /proc/allocinfo > /run/allocinfo.txt
-cat /proc/slabinfo > /run/slabinfo.txt
+PROFILE_MEMORY=1 KVER=7.4-rc5 BOOT_COMPRESSION=gz \
+  FIRMWARE_RELEASE=7.4-rc5-1.49 \
+  IMAGE_NAME=uImage-7.4-rc5-1.49-memory-profile ./build.sh
 ```
+
+The [fragment](../configs/memory-profile.config) selects allocation profiling
+by default so the MIPS early parser does not have to switch the allocation
+static key before jump-label initialization. It appends
+`sysctl.vm.mem_profiling=1 page_owner=on` to the U-Boot arguments. The bootloader
+still supplies the console, UBI partition, Fastmap and init arguments. Do not
+use an init-argument separator (`--`) or conflicting profiling arguments on
+this boot path. No saved U-Boot environment change is needed.
+
+The build checks the final compressed uImage for its embedded configuration,
+linked parameters and reporting interfaces. After boot, verify that
+`cat /proc/sys/vm/mem_profiling` prints `1` and `head /proc/allocinfo` shows
+allocation records. Both interfaces require a suitable administrative session.
+To read page owners, use the root console. If debugfs is not already mounted,
+mount it for the duration of the observation only.
+
+```sh
+mount -t debugfs -o ro,mode=0700,nosuid,nodev,noexec debugfs /sys/kernel/debug
+head /sys/kernel/debug/page_owner_stacks/show_stacks
+```
+
+From a trusted host with a working root SSH alias, collect a sample. Keep the
+output off the router and out of version control. Substitute the SSH alias
+for `<host>` and choose an appropriate phase name.
+
+```sh
+python3 tools/profile-router-memory.py '<host>' --phase idle --allocations --page-owners
+```
+
+Repeat during the same transfer and after cooldown. The collector reports the
+30 largest sites and the 30 largest live page stacks, and rejects missing
+profiling data. The two views overlap. Page stacks for SLUB backing pages can
+cover many objects, so use allocation sites for the object-level breakdown.
+Unmount debugfs with `umount /sys/kernel/debug` if you mounted it for this test.
+
+For 65,536 pages of 4 KiB, the MIPS build uses 64 bytes of page-owner metadata,
+4 bytes of shared flags and a 4-byte allocation tag reference per page. This
+accounts for **4.5 MiB** before stack depot, per-object tracking and other
+overhead. Measure savings again with the normal build (`PROFILE_MEMORY=0`).
+A runtime toggle cannot return all boot-time metadata. The diagnostic build
+keeps automatic kmemleak scanning and global SLUB debugging off.
 
 For a manual leak investigation, boot with `kmemleak=on`, exercise the workload,
 and request a scan explicitly.
@@ -39,6 +75,83 @@ reservation. The remaining 2,823 KiB includes architecture and allocator
 bookkeeping and alignment. The rc5 section report must be measured separately
 because the profiling configuration changes these sizes.
 
+## 1.51 measured memory savings
+
+Both 1.50 and 1.51 booted with the same diagnostic configuration. With one
+5 GHz AP active and five unused virtual interfaces, the page-owner samples
+showed the following allocations.
+
+| Allocation | 1.50 KiB | 1.51 KiB |
+| --- | ---: | ---: |
+| Inactive virtual interface TX data frames | 8,240 | 0 |
+| Primary TX data frames | 1,648 | 1,648 |
+| Zstd workspace | 2,048 | 0 |
+| Deflate workspaces | 1,024 | 1,024 |
+| Linux MemTotal | 223,012 | 223,012 |
+
+This saves 10,288 KiB (10.05 MiB) in this workload. A virtual interface
+allocates its full 4,096 frames on open. Close retains a pool with outstanding
+frames. UBIFS can use Zstd on demand, including on mixed-codec volumes.
+A volume that uses Zstd can keep the workspace for the rest of the boot.
+The primary AP and management queues remain allocated. Both receive rings
+and all acceleration tables retain the original sizing.
+
+The 1.47 capture reported 227,788 KiB of managed memory. Booting with the
+profiler active accounts for 4,608 KiB of the 4,776 KiB difference. The
+remaining 168 KiB has not been isolated. The 1.51 kernel reported 262,144 KiB
+of RAM and 62,668 KiB reserved early, then released 21,720 KiB of init memory
+and 1,816 KiB of unused kmemleak pool. This reconciles exactly to 223,012 KiB.
+Use allocation stacks to compare targeted savings. Changes in total available
+memory across a reboot also include workload and cache differences.
+
+Run `python3 tools/test-on-demand-memory.py` for the host lifetime and
+failure-path checks. Verify the active interface, idle virtual interface
+count and both codec allocation stacks again after boot.
+
+### Optional receive-buffer trials
+
+Use `PROFILE_MEMORY=1` for all receive-buffer trials. Both radios keep their
+original sizes by default. The 5 GHz hardware ring stays at 256 descriptors
+in every variant.
+
+| RX_TRIAL | 2.4 GHz RX descriptors | 5 GHz software buffers | Reference |
+| --- | ---: | ---: | --- |
+| `off` | 768 | 768 | 1.51 |
+| `5g` | 768 | 512 | 1.52 |
+| `2g` | 512 | 768 | Isolated 2.4 GHz trial |
+| `both` | 512 | 512 | 1.53 |
+
+Compare `both` against `5g` to isolate the 2.4 GHz change on top of 1.52.
+The 2.4 GHz driver derives the hardware ring size and the software refill
+limit from the same count. The buffer length stays at 4,400 bytes. The
+5 GHz change only adjusts the software pool.
+
+Compare repeated bidirectional transfers at fixed client positions and
+concurrency, including bursts, idle latency, loaded latency, drops, refill
+failures, retransmits and post-test memory. Leave the defaults in place
+until testing rules out a throughput or latency regression.
+
+## Live permanent footprint on 1.53
+
+The signed 1.53 kernel reported 65,536 physical pages, 55,754 managed
+pages and 9,782 live reserved pages. The board diagnostic matched the
+reserved bits from `/proc/kpageflags`. Of the 39,128 KiB outside
+`MemTotal`, 24,868 KiB belongs to the permanent kernel before init,
+6,492 KiB to live BSS, 4,608 KiB to profiling metadata, 2,304 KiB to
+the page array, 4 KiB to the zero page and 852 KiB to other boot
+reservations. The 1,816 KiB kmemleak boot pool has already been freed.
+
+When passing matching `nm -nS` output to `tools/collect-memory-diag.py`,
+use `live_bytes` to rank symbols. The `bytes` field is the full ELF size.
+The tool clips symbols to the live page ranges and merges aliases for
+the byte totals. Use the kernel and firmware from the same build.
+
+An isolated 2.4 GHz MIPS layout trial reduced software TX records from
+320 to 224 bytes across 7,168 slots, a 672 KiB object-level difference.
+This is a candidate for testing. It has not been linked into a release
+or verified on hardware. Keep the original queue depths, preserve offload
+variants and test aggregation and DMA completion before deployment.
+
 ## Measured reservation increase
 
 The following values distinguish usable memory from free memory and from
@@ -48,7 +161,7 @@ ordinary userspace allocations. The physical map contains all 65,536 pages
 | Captured build/accounting | Physical KiB | Initial reserved KiB | Released init KiB | Remaining reserved KiB | `MemTotal` KiB | `MemTotal` MiB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Earlier rc3 boot | 262,144 | 52,308 | 18,932 | 33,376 | 228,768 | 223.41 |
-| Current rc5, including 1.22–1.28 | 262,144 | 58,172 | 20,696 | 37,476 | 224,668 | 219.40 |
+| Earlier rc5, including 1.22–1.28 | 262,144 | 58,172 | 20,696 | 37,476 | 224,668 | 219.40 |
 
 The measured reduction between these two boot records is **4,100 KiB**, or
 **4.00 MiB**. The current init-memory release exactly explains the transition
@@ -189,9 +302,7 @@ the RAM-resident program file. It is a build comparison, not a measured
 decrease in running slab or RSS. Install the matching signed engine package
 before switching an enabled DNS installation to this variant.
 
-For the next controlled profiling boot, use the kernel argument
-`sysctl.vm.mem_profiling=1` and compare matched samples with
-`tools/profile-router-memory.py <host> --phase normal --allocations`.
+Use the [diagnostic build](#diagnostic-update-149) to compare matched samples.
 The option reports the largest allocation sites when available. A null
 or empty list cannot be used to infer there are no large allocations.
 Do not read hardware ring dump files for memory profiling.

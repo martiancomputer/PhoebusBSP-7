@@ -6,6 +6,7 @@ Never reads or writes a flash device. The ordinary staging root is preserved.
 import argparse
 import hashlib
 import json
+import lzma
 from pathlib import Path
 import shutil
 import subprocess
@@ -71,7 +72,11 @@ if programs.exists():
     if not (programs/'.program-staging').is_file():
         raise SystemExit('Refusing to replace unrelated program staging')
     shutil.rmtree(programs)
+# The staging tree becomes the mounted /system root. Explicitly set the
+# two public traversal paths even when a release is built with umask 077.
+# Do not relax permissions on private provisioning data or the image file.
 programs.mkdir()
+programs.chmod(0o755)
 (programs/'.program-staging').touch()
 for entry in src.iterdir():
     if entry.name == 'lib':
@@ -86,9 +91,27 @@ for entry in src.iterdir():
             return set()
         shutil.copytree(entry, programs/'lib', symlinks=True, ignore=library_ignore)
         (out/'lib').mkdir()
+        (out/'lib').chmod(0o755)
         for child in entry.iterdir():
             if child.name == 'firmware':
                 shutil.copytree(child, out/'lib/firmware', symlinks=True)
+                # Keep the resident emergency firmware and both hardware cuts.
+                # Linux first checks for raw files and then tries .xz.
+                if 'CONFIG_FW_LOADER_COMPRESS_XZ=y' in config.read_text().splitlines():
+                    for blob in (out/'lib/firmware/realtek').glob('rtl8192*/*.bin'):
+                        if not blob.is_file() or blob.is_symlink():
+                            raise SystemExit('Invalid early firmware file')
+                        raw = blob.read_bytes()
+                        data = lzma.compress(raw, format=lzma.FORMAT_XZ,
+                            check=lzma.CHECK_CRC32, filters=[dict(
+                                id=lzma.FILTER_LZMA2, dict_size=256*1024, preset=6)])
+                        if lzma.decompress(data) != raw:
+                            raise SystemExit('Early firmware round-trip failed')
+                        compressed = blob.with_suffix('.bin.xz')
+                        with compressed.open('xb') as output:
+                            output.write(data)
+                        shutil.copymode(blob, compressed)
+                        blob.unlink()
             else:
                 (out/'lib'/child.name).symlink_to('../system/lib/'+child.name)
     elif entry.name in ('bin','sbin','usr'):
@@ -103,6 +126,7 @@ for entry in src.iterdir():
     else:
         shutil.copy2(entry,out/entry.name)
 (out/'system').mkdir()
+(out/'system').chmod(0o755)
 (out/'rescue').mkdir()
 shutil.copy2(args.rescue,out/'rescue/busybox')
 (out/'rescue/busybox').chmod(0o755)

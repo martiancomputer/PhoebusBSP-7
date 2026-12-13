@@ -97,7 +97,8 @@ def covered(first, last, intervals):
     return amount
 
 
-def static_symbols(text, objects):
+def static_symbols(text, objects, reserved):
+    """Intersect ELF extents with live pages. Some BSS is freed after boot."""
     symbols = []
     for line in text.splitlines():
         fields = line.split()
@@ -116,12 +117,27 @@ def static_symbols(text, objects):
     for obj in objects:
         if obj['owner'] not in ('kernel-permanent', 'kernel-bss'):
             continue
-        matches = [symbol for symbol in symbols if obj['start'] <= symbol['start'] and symbol['end'] <= obj['end']]
-        union = covered(obj['start'], obj['end'], [(symbol['start'], symbol['end']) for symbol in matches])
-        result.append({'owner': obj['owner'], 'object_bytes': obj['end'] - obj['start'],
+        live = [(max(obj['start'], r['start']), min(obj['end'], r['end']))
+                for r in reserved if r['owner'] == obj['owner']
+                and r['end'] > obj['start'] and r['start'] < obj['end']]
+        live_bytes = sum(end - start for start, end in live)
+        matches, intervals = [], []
+        for sym in symbols:
+            if sym['end'] <= obj['start'] or sym['start'] >= obj['end']:
+                continue
+            pieces = [(max(a, sym['start']), min(b, sym['end'])) for a, b in live
+                      if sym['start'] < b and a < sym['end']]
+            if pieces:
+                intervals.extend(pieces)
+                matches.append({**sym, 'live_bytes': sum(b - a for a, b in pieces)})
+        union = covered(obj['start'], obj['end'], intervals)
+        extent = obj['end'] - obj['start']
+        result.append({'owner': obj['owner'], 'object_bytes': extent,
+                       'resident_bytes': live_bytes,
+                       'nonresident_bytes': extent - live_bytes,
                        'symbol_union_bytes': union,
-                       'padding_or_unsized_bytes': obj['end'] - obj['start'] - union,
-                       'largest_symbols': sorted(matches, key=lambda symbol: symbol['bytes'], reverse=True)[:30]})
+                       'padding_or_unsized_bytes': live_bytes - union,
+                       'largest_symbols': sorted(matches, key=lambda sym: sym['live_bytes'], reverse=True)[:30]})
     return result
 
 
@@ -130,7 +146,7 @@ def build_report(diag, boot='', meminfo='', flags=None, endian='big', symbols=''
     events = parse_boot(boot)
     report['boot_reservation_events'] = len(events)
     if symbols:
-        report['static_symbol_accounting'] = static_symbols(symbols, report['objects'])
+        report['static_symbol_accounting'] = static_symbols(symbols, report['objects'], report['reserved'])
     page = report['page_size']
     totals = report['totals']
     report['reserved_bytes'] = totals['reserved'] * page
@@ -154,7 +170,7 @@ def build_report(diag, boot='', meminfo='', flags=None, endian='big', symbols=''
         if 'MemTotal' in parsed_meminfo:
             report['MemTotal_matches_managed'] = parsed_meminfo['MemTotal'] * 1024 == report['managed_bytes']
     if flags is not None:
-        if len(flags) % 8:
+        if len(flags) % 8 or len(flags) // 8 < totals['physical']:
             raise ValueError('truncated kpageflags snapshot')
         words = struct.iter_unpack('>Q' if endian == 'big' else '<Q', flags)
         actual = {index for index, (value,) in enumerate(words) if value & (1 << 32)}

@@ -1,0 +1,20 @@
+--- a/drivers/net/ethernet/realtek/rtl86900/igmpHookModule/rtk_igmp_proc.c
++++ b/drivers/net/ethernet/realtek/rtl86900/igmpHookModule/rtk_igmp_proc.c
+@@ -2,7 +2,7 @@
+ #include <linux/proc_fs.h>
+ // #include <linux/seq_file.h>
+ // #include <linux/inet.h>
+-#include <fs/proc/internal.h>
++#include <linux/seq_file.h>
+ 
+ #include <rtk_igmp_struct.h>
+ #include <rtk_igmp_proc.h>
+@@ -2086,7 +2086,7 @@
+ 		}
+ 		else
+ 		{
+-			igmpProc[i].inode_id = p->low_ino;
++			igmpProc[i].inode_id = proc_entry_inode_id(p);
+ 		}
+ 	}
+ 

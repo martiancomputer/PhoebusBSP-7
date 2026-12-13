@@ -53,6 +53,9 @@
 #include <hal/mac/mac_probe.h>
 #ifdef CONFIG_SDK_KERNEL_LINUX
 #include <linux/kthread.h>
+#include <linux/workqueue.h>
+#include <linux/rtl9607c-wan.h>
+#include <rtk/irq.h>
 #include <linux/sched.h>
 #include <linux/uaccess.h>
 #include <linux/proc_fs.h>
@@ -1053,7 +1056,6 @@ static void phoebus_force_port(int port);
 static void phoebus_dump_port(int port);
 static void phoebus_dump_extphy(void);
 
-static int32
 /* The WAN jack's PHY is an external one on the ext-MDIO bus, not a switch port.
  *
  * Taken from stock firmware's /lib/switch/base.sh, recovered from a read-only
@@ -1100,7 +1102,7 @@ static int32
  *
  * The earlier case for port 7 does not survive. Its out_octets were our own
  * DHCP discovers, and the unplug/replug test that looked decisive was circular:
- * phoebus_wan_poll_thread reads the external PHY and forces this port's MAC
+ * the former WAN thread read the external PHY and forced this port's MAC
  * from it, so pulling the cable drops the PHY, the poller drops the port, and
  * the netdev carrier follows. That correlation was manufactured here.
  *
@@ -1116,6 +1118,18 @@ static int32
 #define PHOEBUS_EXT_WAN_BMCR_UP    0x1140
 #define PHOEBUS_EXT_WAN_BMCR_DOWN  0x1940
 
+/* Switch init runs again during accelerator startup. Do not restart a
+ * negotiation (or drop a negotiated link) on the same configured PHY.
+ * Cold init and a changed, reset or powered-down PHY still use full setup.
+ */
+static bool phoebus_wan_preserve(uint32 previous, uint32 addr,
+                                 uint32 previous_id, uint32 id, uint16 bmcr)
+{
+	return previous == addr && previous_id == id &&
+	       bmcr == PHOEBUS_EXT_WAN_BMCR_UP;
+}
+
+static int32
 _dal_rtl9607c_switch_phyPower_set(rtk_enable_t enable)
 {
     int ret;
@@ -1204,7 +1218,8 @@ _dal_rtl9607c_switch_phyPower_set(rtk_enable_t enable)
     {
         int32  mret;
         uint16 id1 = 0, id2 = 0, bmcr = 0;
-        uint32 addr, found = 0xff;
+        uint32 addr, found = 0xff, phy_id = 0;
+        static uint32 configured_addr = 0xff, configured_id;
 
         /* Release the pins from GPIO first -- without this the bus does not
          * physically exist and every address reads 0xffff, which is exactly
@@ -1241,8 +1256,10 @@ _dal_rtl9607c_switch_phyPower_set(rtk_enable_t enable)
 
                 printk("PHOEBUS-PHY: ext-mdio addr %2u responds, PHY id %04x:%04x\n",
                        addr, id1, id2);
-                if (found == 0xff)
+                if (found == 0xff) {
                     found = addr;
+                    phy_id = ((uint32)id1 << 16) | id2;
+                }
             }
 
             if (found == 0xff)
@@ -1252,37 +1269,28 @@ _dal_rtl9607c_switch_phyPower_set(rtk_enable_t enable)
             }
             else
             {
-                rtk_mdio_cfg_set(PHOEBUS_EXT_WAN_MDIO_SET,
-                                 PHOEBUS_EXT_WAN_MDIO_PORT, found, MDIO_FMT_C22);
-                /* Tell the poller which address is the live one. */
+                if (rtk_mdio_cfg_set(PHOEBUS_EXT_WAN_MDIO_SET,
+                                     PHOEBUS_EXT_WAN_MDIO_PORT, found, MDIO_FMT_C22) != RT_ERR_OK ||
+                    rtk_mdio_c22_read(0, &bmcr) != RT_ERR_OK || bmcr == 0xffff) {
+                    pr_warn("WAN: invalid external PHY control read, leaving PHY untouched\n");
+                    return RT_ERR_OK;
+                }
                 phoebus_ext_phy_addr = found;
-                if (rtk_mdio_c22_read(0, &bmcr) != RT_ERR_OK)
-                    bmcr = 0xffff;
+                if (phoebus_wan_preserve(configured_addr, found, configured_id, phy_id, bmcr)) {
+                    pr_info("WAN: retaining external PHY autonegotiation across switch init\n");
+                    return RT_ERR_OK;
+                }
 
-                /* Power-down/up cycle then autoneg, as ext_phy_poll.c does. */
-                rtk_mdio_c22_write(0, (uint16)(bmcr | 0x0800));
-                osal_time_mdelay(100);
-                rtk_mdio_c22_write(0, PHOEBUS_EXT_WAN_BMCR_UP);
-
-                printk("PHOEBUS-PHY: ext WAN PHY addr %u BMCR 0x%04x -> 0x%04x (power up)\n",
-                       found, bmcr, PHOEBUS_EXT_WAN_BMCR_UP);
-
-                /* No forcing here any more. The WAN is port 7, and its speed is
-                 * whatever the copper side negotiates -- 100M on the house
-                 * wiring, gigabit off the roof. Pinning it at boot is how this
-                 * port stayed dead: the MAC sat at 1000M while the PHY had
-                 * settled at 100M, and nothing crossed. phoebus_wan_poll_thread
-                 * owns port 7's ability from here on.
-                 *
-                 * Ports 6 and 8 are not forced either. Both measured completely
-                 * idle -- zero in AND zero out -- with a device in the WAN jack,
-                 * so nothing is attached to them on this board. */
-
-                /* Link negotiation is asynchronous. The WAN poller below
-                 * observes completion; no synchronous diagnostic settle is
-                 * needed here. The existing on-demand "diag" command retains
-                 * the PHY/port dumps without delaying either SDK init path.
-                 */
+                configured_addr = 0xff;
+                if (rtk_mdio_c22_write(0, (uint16)(bmcr | 0x0800)) == RT_ERR_OK)
+                    osal_time_mdelay(100);
+                if (rtk_mdio_c22_write(0, PHOEBUS_EXT_WAN_BMCR_UP) != RT_ERR_OK) {
+                    pr_err("WAN: external PHY power up failed\n");
+                    return RT_ERR_OK;
+                }
+                configured_id = phy_id;
+                configured_addr = found;
+                pr_info("WAN: external PHY autonegotiation started\n");
             }
         }
     }
@@ -5297,30 +5305,9 @@ static void phoebus_force_port(int port)
 	       port, r1, r2);
 }
 
-/* ------------------------------------------------------------------------
- * External WAN PHY link poller.
- *
- * The switch's SGMII1 MAC does not learn its speed from the PHY on this board.
- * It sits at whatever macForceAbility last set, and if that disagrees with what
- * the copper side negotiated, nothing crosses -- measured directly: copper up
- * at 100M full (PHYSR page 0xa43 reg 0x1a = 0x311c), port 7 forced to 1000M,
- * the PHY's own SerDes-side status stuck at 0x6189 with autoneg incomplete, and
- * port 7 in_octets frozen at 0 while its carrier read up the whole time.
- *
- * Hardcoding 100M would fix today's link and break the next one. The house
- * wiring is 100M but the roof uplink is gigabit, so the speed genuinely changes
- * depending on what this port is plugged into.
- *
- * So poll, which is what the vendor does too -- their module is literally named
- * ext_phy_polling and its config_mac_speed() is the function this file's force
- * path was copied from. Re-derive the state every 500ms and push it into the
- * MAC whenever it changes.
- *
- * Deviation from the vendor: they act only on the link up/down edge, so a
- * renegotiation to a different speed that never drops link would be missed.
- * This tracks the decoded state instead and re-applies on any change, which
- * costs one extra comparison and removes a whole class of "worked yesterday".
- * ------------------------------------------------------------------------ */
+/* Copper-side decoder for diagnostics and invalid SGMII words. A SerDes
+ * event drives MAC updates, then the MAC link IRQ drives GMAC carrier.
+ */
 #define PHOEBUS_MII_BMCR        0   /* control            */
 #define PHOEBUS_MII_BMSR        1   /* status             */
 #define PHOEBUS_MII_ANAR        4   /* our advertisement  */
@@ -5464,33 +5451,8 @@ static int32 phoebus_wan_apply(int state)
 	return rtk_port_macForceAbilityState_set(PHOEBUS_WAN_PORT, ENABLED);
 }
 
-static struct task_struct *phoebus_wan_poll_task;
-static int phoebus_wan_last_state = -2;   /* -2: nothing applied yet */
-static unsigned int phoebus_wan_fail_ticks;
-
-/* SerDes bring-up is opt-in from the kernel command line: sds=1
- *
- * Not on by default, and not because it is unfinished -- because of how it
- * fails. _rtl9607c_lan_sds1_modeV3_set stops the GLI clock, reconfigures, then
- * restores it, and EVERY error path in between returns early without restoring
- * it. One failed reg_field_write leaves the switch clock stopped, the CPU
- * wedges, and the watchdog resets the board. That is not theoretical: calling
- * it at runtime on a live system did exactly that, and the board fell back to
- * the stock image in NAND.
- *
- * Behind a cmdline flag, a boot loop costs one bootarg edit instead of a TFTP
- * cycle: boot without sds= at all to get a known-good system back.
- *
- * The value selects WHICH SerDes: sds=0 configures SDS0 (port 6 / eth0.8),
- * sds=1 configures SDS1 (port 7 / eth0.9). Absent means do nothing.
- *
- * Which one is the WAN is unresolved. sds=1 was tried and is a net negative:
- * the config took (mode reads back 3, nway 0) and port 7 in_octets stayed at
- * 0, while PCIe port 1 failed to link and wlan1 never came up. The vendor
- * function writes SGMII_SEL_PCIE / SPDSEL_SGMII_PCIE on CPU_PLL_CTRL_DUMMY, so
- * SGMII1 and PCIe port 1 share a lane -- and since stock runs both radios AND
- * a working WAN at once, stock cannot be using SGMII1 for the WAN. That points
- * back at port 6, which is what stock's own base.sh says (wan_port=6, eth1).
+/* SDS0 is the WAN. Keep the pre-existing explicit lane selection:
+ * SDS1 shares a clock with PCIe and must never be chosen implicitly.
  */
 static int phoebus_sds_num = -1;
 static int __init phoebus_sds_setup(char *str)
@@ -5503,84 +5465,179 @@ static int __init phoebus_sds_setup(char *str)
 }
 __setup("sds=", phoebus_sds_setup);
 
-/* Configure SDS1 once, as early as the port module allows.
- *
- * Called from the poll thread rather than from _dal_phy_recovery_init because
- * that runs before the port module is up: serdesMode_set does
- * RT_INIT_CHK(port_init) and returned RT_ERR_NOT_INIT (15) there, so both
- * calls silently no-oped. From the poller we get a retry every 500ms for free,
- * and we land at ~2s of uptime -- before userspace, WiFi or any traffic, which
- * is the least dangerous moment to stop a clock.
- *
- * Returns 1 when it should not be called again.
+/*
+ * SDS0 is independent of the switch MAC on this board. With the cable
+ * removed the partner sends 0x4001, with 100/full it sends 0xd401. Both
+ * edges latch HSG0 link status and INTR_TYPE_SERDES even when P_ABLTY
+ * stays down. Use the received SGMII word, not the direction of the IRQ:
+ * both sticky bits can be present in one interrupt.
  */
-static int phoebus_sds_bringup(void)
+#define WAN_SDS_IRQ_ENABLE (BIT(14) | BIT(13))
+#define WAN_SDS_IRQ_EDGES  (BIT(2) | BIT(0))
+#define WAN_SDS_IRQ_W1C    (WAN_SDS_IRQ_EDGES | BIT(1))
+
+static DEFINE_MUTEX(wan_sds_lock);
+static bool wan_sds_ready;
+static bool wan_sds_registered;
+
+static int wan_sgmii_state(uint32 word)
 {
-	uint8 n = (uint8)phoebus_sds_num;
-	uint8 m = 0xff, nw = 0xff;
-	int32 r, rn;
+	if (word == 0xffff || !(word & BIT(0)))
+		return -EINVAL;
+	if (!(word & BIT(15)))
+		return PHOEBUS_PS_DOWN;
 
-	r = rtk_port_serdesMode_set(n, LAN_SDS_MODE_SGMII_MAC);
-	if (r == RT_ERR_NOT_INIT)
-		return 0;                    /* port module not up yet; retry */
-
-	rtk_port_serdesMode_get(n, &m);
-	printk("PHOEBUS-SDS: sds%u -> SGMII_MAC (set=%d, reads back %u)\n", n, r, m);
-
-	rn = rtk_port_serdesNWay_set(n, LAN_SDS_NWAY_AUTO);
-	rtk_port_serdesNWay_get(n, &nw);
-	printk("PHOEBUS-SDS: sds%u nway -> AUTO (set=%d, reads back %u)\n", n, rn, nw);
-
-	return 1;
+	switch ((word >> 10) & 3) {
+	case 0:
+		return word & BIT(12) ? PHOEBUS_PS_10F : PHOEBUS_PS_10H;
+	case 1:
+		return word & BIT(12) ? PHOEBUS_PS_100F : PHOEBUS_PS_100H;
+	case 2:
+		return word & BIT(12) ? PHOEBUS_PS_1000F : PHOEBUS_PS_1000H;
+	default:
+		return -EINVAL;
+	}
 }
 
-static int phoebus_wan_poll_thread(void *data)
+static int wan_sds_state(void)
 {
-	int sds_done = (phoebus_sds_num < 0);   /* nothing to do unless sds=0|1 */
-	unsigned int apply_fail_ticks = 0;
+	uint32 word, status;
 
-	while (!kthread_should_stop()) {
-		int st;
+	if (reg_array_read(RTL9607C_SDS_FIB_STATUSr, 1, REG_ARRAY_INDEX_NONE,
+			   &status) != RT_ERR_OK ||
+	    reg_read(RTL9607C_HSG0_FIB_REG5r, &word) != RT_ERR_OK)
+		return -EIO;
 
-		set_current_state(TASK_INTERRUPTIBLE);
-		schedule_timeout(HZ / 2);
-		if (kthread_should_stop())
-			break;
+	/* Bit 4 indicates SerDes sync, not the external copper link. */
+	if (!(status & BIT(4)))
+		return PHOEBUS_PS_DOWN;
+	return wan_sgmii_state(word & 0xffff);
+}
 
-		if (!sds_done)
-			sds_done = phoebus_sds_bringup();
+static void wan_sds_update(struct work_struct *work)
+{
+	int state, ret;
 
-		st = phoebus_wan_state_get();
-		if (st < 0) {
-			/* Say so, rate-limited. A poller that goes quiet because it
-			 * cannot read the bus looks exactly like a poller with nothing
-			 * to report, and the previous version spent a whole boot in that
-			 * state while the log stayed clean. Once every ~30s is enough to
-			 * tell "idle" from "blind" without flooding the console. */
-			if (++phoebus_wan_fail_ticks % 60 == 1)
-				printk("PHOEBUS-WAN: cannot read PHY at ext-mdio addr %u "
-				       "(%u failed polls)\n",
-				       phoebus_ext_phy_addr, phoebus_wan_fail_ticks);
-			continue;
-		}
-		phoebus_wan_fail_ticks = 0;
-
-		if (st != phoebus_wan_last_state) {
-			int32 ret = phoebus_wan_apply(st);
-			if (ret != RT_ERR_OK) {
-				if (++apply_fail_ticks % 60 == 1)
-					printk("PHOEBUS-WAN: MAC apply failed (%d); retrying without caching PHY state\n", ret);
-				continue;
-			}
-			apply_fail_ticks = 0;
-			printk("PHOEBUS-WAN: port %d link %s -> MAC %s\n",
-			       PHOEBUS_WAN_PORT, phoebus_ps_str[st],
-			       st == PHOEBUS_PS_DOWN ? "link-down" : phoebus_ps_str[st]);
-			phoebus_wan_last_state = st;
-		}
+	mutex_lock(&wan_sds_lock);
+	state = wan_sds_state();
+	if (state < 0)
+		state = phoebus_wan_state_get();
+	if (state < 0) {
+		pr_warn_ratelimited("WAN: unreadable SDS0 and PHY status\n");
+		goto out;
 	}
+	ret = phoebus_wan_apply(state);
+	if (ret != RT_ERR_OK)
+		pr_err_ratelimited("WAN: port 6 update failed (%d)\n", ret);
+	else
+		pr_info("WAN: SDS0 -> port 6 %s\n", phoebus_ps_str[state]);
+out:
+	mutex_unlock(&wan_sds_lock);
+}
+
+static DECLARE_DELAYED_WORK(wan_sds_work, wan_sds_update);
+
+/* Called in the SDK switch tasklet with the global switch mask saved.
+ * Acknowledge only observed SDS0 link latches, then their parent. No MDIO,
+ * sleeps or MAC programming here. A burst results in one settled snapshot.
+ */
+static void wan_sds_irq(void)
+{
+	uint32 reg, ack;
+
+	if (reg_read(RTL9607C_HSG0_FIB_EXT_REG22r, &reg) != RT_ERR_OK)
+		goto fail;
+	if (reg & WAN_SDS_IRQ_EDGES) {
+		ack = reg & ~BIT(1); /* do not acknowledge the unrelated EPON bit */
+		if (reg_write(RTL9607C_HSG0_FIB_EXT_REG22r, &ack) != RT_ERR_OK)
+			goto fail;
+		mod_delayed_work(system_wq, &wan_sds_work, msecs_to_jiffies(100));
+	}
+	if (rtk_intr_ims_clear(INTR_TYPE_SERDES) == RT_ERR_OK)
+		return;
+fail:
+	/* The SDK restores the parent mask after returning from this
+	 * tasklet. Mask the child here if its latch failed to acknowledge,
+	 * so an asserted source cannot starve the other switch interrupts.
+	 */
+	if (reg_read(RTL9607C_HSG0_FIB_EXT_REG22r, &reg) == RT_ERR_OK) {
+		ack = reg & ~(WAN_SDS_IRQ_ENABLE | WAN_SDS_IRQ_W1C);
+		reg_write(RTL9607C_HSG0_FIB_EXT_REG22r, &ack);
+	}
+	pr_err_ratelimited("WAN: SDS0 interrupt acknowledgement failed\n");
+	rtk_intr_ims_clear(INTR_TYPE_SERDES);
+}
+
+/* Called by the physical netdev open after switch/FC initialization.
+ * Arm before sampling so a transition during open cannot be lost. A
+ * reopen restores just this interrupt if the switch has been reset.
+ */
+void rtl9607c_wan_link_open(void)
+{
+	uint32 reg, enable;
+	int ret = -EIO;
+
+	if (!wan_sds_ready)
+		return;
+	mutex_lock(&wan_sds_lock);
+	if (!wan_sds_registered) {
+		if (rtk_irq_isr_register(INTR_TYPE_SERDES, wan_sds_irq) != RT_ERR_OK)
+			goto out;
+		wan_sds_registered = true;
+	}
+	if (reg_read(RTL9607C_HSG0_FIB_EXT_REG22r, &reg) != RT_ERR_OK)
+		goto out;
+	enable = (reg & ~WAN_SDS_IRQ_W1C) | WAN_SDS_IRQ_ENABLE;
+	if (reg_write(RTL9607C_HSG0_FIB_EXT_REG22r, &enable) != RT_ERR_OK ||
+	    reg_read(RTL9607C_HSG0_FIB_EXT_REG22r, &reg) != RT_ERR_OK ||
+	    (reg & WAN_SDS_IRQ_ENABLE) != WAN_SDS_IRQ_ENABLE ||
+	    rtk_intr_imr_set(INTR_TYPE_SERDES, ENABLED) != RT_ERR_OK)
+		goto out;
+	ret = 0;
+out:
+	mutex_unlock(&wan_sds_lock);
+	if (ret)
+		pr_err("WAN: failed to arm SDS0 link interrupt\n");
+	else
+		pr_info("WAN: SDS0 link interrupt armed\n");
+	mod_delayed_work(system_wq, &wan_sds_work, 0);
+}
+
+/* The SDK and GMAC register at device_initcall. Run once after both,
+ * before userspace. Do not reprogram the SerDes on live link changes.
+ */
+static int phoebus_wan_auto(void)
+{
+	rtk_enable_t forced = ENABLED;
+
+	if (rtk_port_macForceAbilityState_set(PHOEBUS_WAN_PORT, DISABLED) != RT_ERR_OK ||
+	    rtk_port_macForceAbilityState_get(PHOEBUS_WAN_PORT, &forced) != RT_ERR_OK ||
+	    forced != DISABLED)
+		return -EIO;
 	return 0;
 }
+
+static int __init phoebus_sds_bringup(void)
+{
+	uint8 n, mode = 0xff, nway = 0xff;
+
+	if (phoebus_sds_num < 0)
+		return 0;
+	n = (uint8)phoebus_sds_num;
+	if (rtk_port_serdesMode_set(n, LAN_SDS_MODE_SGMII_MAC) != RT_ERR_OK ||
+	    rtk_port_serdesMode_get(n, &mode) != RT_ERR_OK ||
+	    mode != LAN_SDS_MODE_SGMII_MAC ||
+	    rtk_port_serdesNWay_set(n, LAN_SDS_NWAY_AUTO) != RT_ERR_OK ||
+	    rtk_port_serdesNWay_get(n, &nway) != RT_ERR_OK ||
+	    nway != LAN_SDS_NWAY_AUTO || (!n && phoebus_wan_auto())) {
+		pr_err("WAN: SDS%u in-band setup failed (mode %u, nway %u)\n", n, mode, nway);
+		return -EIO;
+	}
+	wan_sds_ready = n == 0;
+	pr_info("WAN: SDS%u in-band negotiation enabled\n", n);
+	return 0;
+}
+device_initcall_sync(phoebus_sds_bringup);
 
 static ssize_t phoebus_extmdio_write(struct file *file, const char __user *buffer,
                                      size_t count, loff_t *off)
@@ -5591,6 +5648,22 @@ static ssize_t phoebus_extmdio_write(struct file *file, const char __user *buffe
 
 	if (!buffer || copy_from_user(tmp, buffer, len))
 		return -EFAULT;
+
+	/* Explicit diagnostic actions. No background MDIO task. */
+	if (sysfs_streq(tmp, "wan-sync") || sysfs_streq(tmp, "wan-auto")) {
+		int rc;
+
+		mutex_lock(&wan_sds_lock);
+		if (sysfs_streq(tmp, "wan-sync")) {
+			int state = phoebus_wan_state_get();
+
+			rc = state < 0 || phoebus_wan_apply(state) != RT_ERR_OK ? -EIO : 0;
+		} else {
+			rc = phoebus_wan_auto();
+		}
+		mutex_unlock(&wan_sds_lock);
+		return rc ? rc : count;
+	}
 
 	/* "miim" scans the switch's own port-indexed MIIM instead of the external
 	 * bus. TP-Link's network_arch.sh puts the WAN on phyport 6, which the GPHY
@@ -6054,6 +6127,7 @@ static ssize_t phoebus_extmdio_write(struct file *file, const char __user *buffe
 static int phoebus_extmdio_read(struct seq_file *seq, void *v)
 {
 	seq_printf(seq, "usage:\n");
+	seq_printf(seq, "  wan-sync / wan-auto           sync once / restore in-band WAN link\n");
 	seq_printf(seq, "  echo \"<set> <mdc> <mdio>\"     probe one pin pair, all mdio ports/addrs\n");
 	seq_printf(seq, "  echo miim                    scan switch ports 0-10 via port-indexed MIIM\n");
 	seq_printf(seq, "  echo \"sweep [first] [last]\"   brute-force MDC/MDIO pins (optional mdc range)\n");
@@ -6222,26 +6296,7 @@ int32 _dal_phy_recovery_init(void)
 	        }
 
 
-	        /* Keep the WAN MAC in step with whatever the external PHY
-	         * negotiates. Started here because this runs once at switch init
-	         * and the ext-MDIO bus is already up by this point. */
-	        if (NULL == phoebus_wan_poll_task)
-	        {
-	            struct task_struct *t;
 
-	            t = kthread_create(phoebus_wan_poll_thread, NULL, "phoebus_wan");
-	            if (IS_ERR(t))
-	            {
-	                printk("PHOEBUS-WAN: poller failed to start (%ld)\n", PTR_ERR(t));
-	            }
-	            else
-	            {
-	                phoebus_wan_poll_task = t;
-	                wake_up_process(phoebus_wan_poll_task);
-	                printk("PHOEBUS-WAN: link poller started for port %d\n",
-	                       PHOEBUS_WAN_PORT);
-	            }
-	        }
         }
     }
 

@@ -260,6 +260,80 @@ void free_txring(_adapter * padapter)
 #endif
 
 
+#include "rtw_tx_pool.h"
+
+#ifndef CONFIG_DYN_ALLOC_XMITFRAME
+#define RTW_TX_POOL_BYTES (NR_XMITFRAME * sizeof(struct xmit_frame) + 4)
+
+/* Called from driver setup or ndo_open. Build off-queue so neither allocation
+ * nor the initialization of several thousand frames runs under a spinlock.
+ */
+int rtw_prepare_tx_pool(_adapter *adapter)
+{
+	struct xmit_priv *priv = &adapter->xmitpriv;
+	_queue *queue = &priv->free_xmit_queue;
+	struct xmit_frame *frames;
+	LIST_HEAD(ready);
+	u8 *buf;
+	int i;
+
+	_rtw_spinlock_bh(&queue->lock);
+	buf = priv->pallocated_frame_buf;
+	_rtw_spinunlock_bh(&queue->lock);
+	if (buf)
+		return 0;
+
+	buf = rtw_zvmalloc(RTW_TX_POOL_BYTES);
+	if (!buf)
+		return -ENOMEM;
+
+	frames = (struct xmit_frame *)N_BYTE_ALIGMENT((SIZE_PTR)buf, 4);
+	for (i = 0; i < NR_XMITFRAME; i++) {
+		frames[i].padapter = adapter;
+		frames[i].frame_tag = NULL_FRAMETAG;
+		list_add_tail(&frames[i].list, &ready);
+	}
+
+	_rtw_spinlock_bh(&queue->lock);
+	if (!priv->pallocated_frame_buf) {
+		priv->pallocated_frame_buf = buf;
+		priv->pxmit_frame_buf = (u8 *)frames;
+		list_splice_tail_init(&ready, &queue->queue);
+		priv->free_xmitframe_cnt = NR_XMITFRAME;
+		buf = NULL;
+	}
+	_rtw_spinunlock_bh(&queue->lock);
+	if (buf)
+		rtw_vmfree(buf, RTW_TX_POOL_BYTES);
+	return 0;
+}
+
+/* ndo_stop is serialized with ndo_open. Completions can still be pending.
+ * In that case keep the original pool for reuse or final driver teardown.
+ */
+void rtw_release_idle_tx_pool(_adapter *adapter)
+{
+	struct xmit_priv *priv = &adapter->xmitpriv;
+	_queue *queue = &priv->free_xmit_queue;
+	u8 *buf = NULL;
+
+	if (is_primary_adapter(adapter) || adapter->netif_up)
+		return;
+
+	_rtw_spinlock_bh(&queue->lock);
+	if (priv->pallocated_frame_buf && priv->free_xmitframe_cnt == NR_XMITFRAME) {
+		buf = priv->pallocated_frame_buf;
+		INIT_LIST_HEAD(&queue->queue);
+		priv->free_xmitframe_cnt = 0;
+		priv->pxmit_frame_buf = NULL;
+		priv->pallocated_frame_buf = NULL;
+	}
+	_rtw_spinunlock_bh(&queue->lock);
+	if (buf)
+		rtw_vmfree(buf, RTW_TX_POOL_BYTES);
+}
+#endif
+
 s32 _rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 {
 	int i;
@@ -314,48 +388,15 @@ s32 _rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 
 	_rtw_init_queue(&pxmitpriv->free_xmit_queue);
 
-#ifndef CONFIG_DYN_ALLOC_XMITFRAME
-	/*
-	Please allocate memory with the sz = (struct xmit_frame) * NR_XMITFRAME,
-	and initialize free_xmit_frame below.
-	Please also apply  free_txobj to link_up all the xmit_frames...
-	*/
-
-	pxmitpriv->pallocated_frame_buf = rtw_zvmalloc(NR_XMITFRAME * sizeof(struct xmit_frame) + 4);
-
-	if (pxmitpriv->pallocated_frame_buf  == NULL) {
-		pxmitpriv->pxmit_frame_buf = NULL;
+#ifdef CONFIG_DYN_ALLOC_XMITFRAME
+	pxmitpriv->free_xmitframe_cnt = NR_XMITFRAME;
+#else
+	/* Unopened virtual interfaces only need the separate management queue. */
+	if (is_primary_adapter(padapter) && rtw_prepare_tx_pool(padapter)) {
 		res = _FAIL;
 		goto exit;
 	}
-	pxmitpriv->pxmit_frame_buf = (u8 *)N_BYTE_ALIGMENT((SIZE_PTR)(pxmitpriv->pallocated_frame_buf), 4);
-	/* pxmitpriv->pxmit_frame_buf = pxmitpriv->pallocated_frame_buf + 4 - */
-	/*						((SIZE_PTR) (pxmitpriv->pallocated_frame_buf) &3); */
-
-	pxframe = (struct xmit_frame *) pxmitpriv->pxmit_frame_buf;
-
-	for (i = 0; i < NR_XMITFRAME; i++) {
-		_rtw_init_listhead(&(pxframe->list));
-
-		pxframe->padapter = padapter;
-		pxframe->frame_tag = NULL_FRAMETAG;
-
-		pxframe->pkt = NULL;
-
-		#if 0 /*CONFIG_CORE_XMITBUF*/
-		pxframe->buf_addr = NULL;
-		pxframe->pxmitbuf = NULL;
-		#else
-		/*alloc buf_addr*/
-		/*rtw_os_xmit_resource_alloc(padapter, pxframe);*/
-		#endif
-
-		rtw_list_insert_tail(&(pxframe->list), &(pxmitpriv->free_xmit_queue.queue));
-
-		pxframe++;
-	}
 #endif
-	pxmitpriv->free_xmitframe_cnt = NR_XMITFRAME;
 
 	pxmitpriv->frag_len = MAX_FRAG_THRESHOLD;
 
@@ -729,15 +770,10 @@ void _rtw_free_xmit_priv(struct xmit_priv *pxmitpriv)
 		}
 	}
 #else
-	if (pxmitpriv->pxmit_frame_buf == NULL)
-		goto out;
-
-	pxmitframe = (struct xmit_frame *) pxmitpriv->pxmit_frame_buf;
-
-	for (i = 0; i < NR_XMITFRAME; i++) {
-		rtw_os_xmit_complete(padapter, pxmitframe);
-
-		pxmitframe++;
+	pxmitframe = (struct xmit_frame *)pxmitpriv->pxmit_frame_buf;
+	if (pxmitframe) {
+		for (i = 0; i < NR_XMITFRAME; i++)
+			rtw_os_xmit_complete(padapter, &pxmitframe[i]);
 	}
 #endif
 

@@ -15,6 +15,7 @@
 #define _OS_INTFS_C_
 
 #include <drv_types.h>
+#include "../../core/rtw_tx_pool.h"
 #if defined(CONFIG_RTW_BRSC) || defined(CONFIG_RTL_EXT_PORT_SUPPORT)
 #include <net/rtl/rtl_brsc.h>
 #endif
@@ -1932,6 +1933,8 @@ static _adapter *rtw_drv_add_vir_if(struct dvobj_priv *dvobj)
 		goto exit;
 
 	_rtw_memcpy(padapter, primary_padapter, sizeof(_adapter));
+	/* The copied adapter must never own the primary's queues or buffers. */
+	_rtw_memset(&padapter->xmitpriv, 0, sizeof(padapter->xmitpriv));
 
 	if (rtw_load_registry(padapter) != _SUCCESS)
 		goto free_adapter;
@@ -2774,7 +2777,18 @@ int netdev_open(struct net_device *pnetdev)
 	RTW_INFO(FUNC_NDEV_FMT" , netif_up=%d\n", FUNC_NDEV_ARG(pnetdev), padapter->netif_up);
 	/*rtw_dump_stack();*/
 	_rtw_mutex_lock_interruptible(&(adapter_to_dvobj(padapter)->hw_init_mutex));
+#ifndef CONFIG_DYN_ALLOC_XMITFRAME
+	ret = rtw_prepare_tx_pool(padapter);
+	if (ret) {
+		_rtw_mutex_unlock(&(adapter_to_dvobj(padapter)->hw_init_mutex));
+		return ret;
+	}
+#endif
 	ret = _netdev_open(pnetdev);
+#ifndef CONFIG_DYN_ALLOC_XMITFRAME
+	if (ret)
+		rtw_release_idle_tx_pool(padapter);
+#endif
 	_rtw_mutex_unlock(&(adapter_to_dvobj(padapter)->hw_init_mutex));
 
 #if defined(SBWC) && !defined(FC_SBWC)
@@ -3328,6 +3342,9 @@ int netdev_close(struct net_device *pnetdev)
 	padapter->atm_mode = ATM_MODE_THROUGHPUT;
 #endif
 
+#ifndef CONFIG_DYN_ALLOC_XMITFRAME
+	rtw_release_idle_tx_pool(padapter);
+#endif
 	return 0;
 }
 

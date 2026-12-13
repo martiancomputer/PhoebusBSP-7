@@ -1,0 +1,89 @@
+--- a/fs/ubifs/compress.c
++++ b/fs/ubifs/compress.c
+@@ -17,6 +17,7 @@
+ 
+ #include <crypto/acompress.h>
+ #include <linux/highmem.h>
++#include <linux/sched/mm.h>
+ #include "ubifs.h"
+ 
+ union ubifs_in_ptr {
+@@ -73,6 +74,36 @@
+ /* All UBIFS compressors */
+ struct ubifs_compressor *ubifs_compressors[UBIFS_COMPR_TYPES_CNT];
+ 
++/* The built-in Zstd provider reserves a large stream even on filesystems
++ * containing only LZO/deflate data. Keep codec discovery at init, but wait
++ * for the first Zstd data node to allocate that stream. UBIFS can mix
++ * compression types within one volume, irrespective of its default.
++ */
++static int ubifs_prepare_compressor(struct ubifs_compressor *compr)
++{
++	static DEFINE_MUTEX(lock);
++	struct crypto_acomp *cc;
++	unsigned int flags;
++	int err = 0;
++
++	if (!IS_ENABLED(CONFIG_RTL9607C) || compr != &zstd_compr ||
++	    smp_load_acquire(&compr->cc))
++		return 0;
++
++	flags = memalloc_nofs_save();
++	mutex_lock(&lock);
++	if (!compr->cc) {
++		cc = crypto_alloc_acomp(compr->capi_name, 0, 0);
++		if (IS_ERR(cc))
++			err = PTR_ERR(cc);
++		else
++			smp_store_release(&compr->cc, cc);
++	}
++	mutex_unlock(&lock);
++	memalloc_nofs_restore(flags);
++	return err;
++}
++
+ static void ubifs_compress_common(int *compr_type, union ubifs_in_ptr in_ptr,
+ 				  size_t in_offset, int in_len, bool in_folio,
+ 				  void *out_buf, int *out_len)
+@@ -88,6 +119,9 @@
+ 	if (in_len < UBIFS_MIN_COMPR_LEN)
+ 		goto no_compr;
+ 
++	if (ubifs_prepare_compressor(compr))
++		goto no_compr;
++
+ 	dlen = min(dlen, in_len - UBIFS_MIN_COMPRESS_DIFF);
+ 
+ 	do {
+@@ -219,6 +253,10 @@
+ 		return 0;
+ 	}
+ 
++	err = ubifs_prepare_compressor(compr);
++	if (err)
++		return err;
++
+ 	do {
+ 		ACOMP_REQUEST_ON_STACK(req, compr->cc);
+ 		DECLARE_CRYPTO_WAIT(wait);
+@@ -303,7 +341,10 @@
+  */
+ static int __init compr_init(struct ubifs_compressor *compr)
+ {
+-	if (compr->capi_name) {
++	if (IS_ENABLED(CONFIG_RTL9607C) && compr == &zstd_compr && compr->capi_name) {
++		if (!crypto_has_acomp(compr->capi_name, 0, 0))
++			return -ENOENT;
++	} else if (compr->capi_name) {
+ 		compr->cc = crypto_alloc_acomp(compr->capi_name, 0, 0);
+ 		if (IS_ERR(compr->cc)) {
+ 			pr_err("UBIFS error (pid %d): cannot initialize compressor %s, error %ld",
+@@ -322,7 +363,7 @@
+  */
+ static void compr_exit(struct ubifs_compressor *compr)
+ {
+-	if (compr->capi_name)
++	if (compr->cc)
+ 		crypto_free_acomp(compr->cc);
+ }
+ 
