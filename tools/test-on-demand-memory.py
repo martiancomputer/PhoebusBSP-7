@@ -52,7 +52,7 @@ static atomic_int live;
 static void *rtw_zvmalloc(size_t n) { if(fail)return NULL; live++; return calloc(1,n); }
 static void rtw_vmfree(void *p,size_t n) { assert(n==NR_XMITFRAME*sizeof(struct xmit_frame)+4); live--; free(p); }
 struct crypto_acomp {int initialized;};
-static struct ubifs_compressor {struct crypto_acomp *cc; const char *capi_name;} zstd_compr, other;
+static struct ubifs_compressor {struct crypto_acomp *cc; const char *capi_name;} zstd_compr, zlib_compr, other;
 #define IS_ENABLED(x) 1
 #define DEFINE_MUTEX(x) pthread_mutex_t x = PTHREAD_MUTEX_INITIALIZER
 #define mutex_lock _rtw_spinlock_bh
@@ -74,7 +74,8 @@ static struct crypto_acomp *crypto_alloc_acomp(const char *s, int a, int b) {
 static void *activate(void *arg) {
  assert(!rtw_prepare_tx_pool(arg));
  assert(!ubifs_prepare_compressor(&zstd_compr));
- assert(zstd_compr.cc->initialized && !nofs);
+ assert(!ubifs_prepare_compressor(&zlib_compr));
+ assert(zlib_compr.cc->initialized && zstd_compr.cc->initialized && !nofs);
  return NULL;
 }
 int main(void) {
@@ -88,10 +89,11 @@ int main(void) {
  assert(rtw_prepare_tx_pool(&a)==-ENOMEM && !p->pallocated_frame_buf && q->next==q);
  assert(!ubifs_prepare_compressor(&other) && !calls);
  assert(ubifs_prepare_compressor(&zstd_compr)==-ENOMEM && !zstd_compr.cc && !nofs);
+ assert(ubifs_prepare_compressor(&zlib_compr)==-ENOMEM && !zlib_compr.cc && !nofs);
  fail=0;
  for(int i=0;i<8;i++)assert(!pthread_create(&threads[i],NULL,activate,&a));
  for(int i=0;i<8;i++)assert(!pthread_join(threads[i],NULL));
- assert(live==1 && calls==2);
+ assert(live==1 && calls==4 && zstd_compr.cc!=zlib_compr.cc);
  for(int i=0;i<64;i++) {
   assert(!rtw_prepare_tx_pool(&a) && live==1);
   assert(p->free_xmitframe_cnt==NR_XMITFRAME);
@@ -113,7 +115,7 @@ int main(void) {
   assert(!live && !p->free_xmitframe_cnt && !p->pxmit_frame_buf && !p->pallocated_frame_buf);
   assert(q->next==q && q->prev==q);
  }
- free(zstd_compr.cc);
+ free(zstd_compr.cc);free(zlib_compr.cc);
  pthread_mutex_destroy(&p->free_xmit_queue.lock);
 }
 '''
@@ -123,4 +125,4 @@ with tempfile.TemporaryDirectory() as tmp:
                     '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
                     '-O1', '-g', '-x', 'c', '-', '-o', exe], input=program, text=True, check=True)
     subprocess.run([exe], check=True)
-print('PASS TX lifetime, in-flight retention, concurrent first use, Zstd fallback and retry')
+print('PASS TX lifetime, in-flight retention, concurrent first use, Zstd/deflate fallback and retry')

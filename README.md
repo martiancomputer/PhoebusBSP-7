@@ -73,7 +73,8 @@ and association changes. **Logs** shows the available boot and service journal.
   shaping restores the prior acceleration mode. AdGuard Home is an optional package.
 - **Performance.** All four VPEs share a CPUFreq policy. The factory setting is
   900 MHz. Validate [timing and thermals](docs/cpufreq-lx-timing.md) before
-  enabling automatic scaling. Experimental 1400 MHz boost lasts one boot.
+  enabling automatic scaling. Normal Boost (1400 MHz) and Super Boost
+  (1600 MHz) are experimental manual selections that expire at reboot.
 
 <table>
 <tr>

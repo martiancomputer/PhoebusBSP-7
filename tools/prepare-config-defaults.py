@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Freeze this image's configuration defaults, never its runtime state."""
-import hashlib, pathlib, shutil, subprocess, sys
+import hashlib, os, pathlib, shutil, sys
 root=pathlib.Path(sys.argv[1]); sdk=pathlib.Path(__file__).resolve().parents[1]/'sdk'
 factory=root/'usr/share/factory'
 shutil.rmtree(factory,ignore_errors=True)
+# Reproducible root-only defaults, independent of the build shell's umask.
+os.umask(0o077)
 factory.mkdir(parents=True)
 shutil.copyfile(sdk/'rootfs/legacy-ssh.sha256',factory/'legacy-ssh.sha256')
 shutil.copytree(root/'etc',factory/'etc',symlinks=True)

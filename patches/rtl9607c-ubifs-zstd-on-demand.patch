@@ -12,9 +12,9 @@
  /* All UBIFS compressors */
  struct ubifs_compressor *ubifs_compressors[UBIFS_COMPR_TYPES_CNT];
  
-+/* The built-in Zstd provider reserves a large stream even on filesystems
-+ * containing only LZO/deflate data. Keep codec discovery at init, but wait
-+ * for the first Zstd data node to allocate that stream. UBIFS can mix
++/* Zstd and deflate reserve large workspaces even before the first use.
++ * Keep codec discovery at init and allocate each transform on demand.
++ * The allocation is retained for later reads and writes. UBIFS can mix
 + * compression types within one volume, irrespective of its default.
 + */
 +static int ubifs_prepare_compressor(struct ubifs_compressor *compr)
@@ -24,7 +24,7 @@
 +	unsigned int flags;
 +	int err = 0;
 +
-+	if (!IS_ENABLED(CONFIG_RTL9607C) || compr != &zstd_compr ||
++	if (!IS_ENABLED(CONFIG_RTL9607C) || (compr != &zstd_compr && compr != &zlib_compr) ||
 +	    smp_load_acquire(&compr->cc))
 +		return 0;
 +
@@ -71,7 +71,7 @@
  static int __init compr_init(struct ubifs_compressor *compr)
  {
 -	if (compr->capi_name) {
-+	if (IS_ENABLED(CONFIG_RTL9607C) && compr == &zstd_compr && compr->capi_name) {
++	if (IS_ENABLED(CONFIG_RTL9607C) && (compr == &zstd_compr || compr == &zlib_compr) && compr->capi_name) {
 +		if (!crypto_has_acomp(compr->capi_name, 0, 0))
 +			return -ENOENT;
 +	} else if (compr->capi_name) {

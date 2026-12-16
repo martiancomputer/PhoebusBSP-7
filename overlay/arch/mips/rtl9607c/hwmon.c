@@ -6,6 +6,7 @@
 #include <linux/hwmon.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
+#include <linux/io.h>
 #include <linux/math64.h>
 #include <linux/platform_device.h>
 #include <linux/of.h>
@@ -35,7 +36,32 @@ static ssize_t cpu_frequency_khz_show(struct device *dev,
 	return sysfs_emit(buf, "%lu\n", hz / 1000);
 }
 static DEVICE_ATTR_RO(cpu_frequency_khz);
-static struct attribute *clock_attrs[] = { &dev_attr_cpu_frequency_khz.attr, NULL };
+/* Gen2 OCP1 is independent of Linux policy0. A programmed selector
+ * survives reset of the auxiliary processor, so check enable first.
+ * Report a configured clock only. It cannot indicate utilization.
+ */
+static ssize_t rlx5281_clock_khz_show(struct device *dev,
+				      struct device_attribute *attr, char *buf)
+{
+	u32 pll, cmu, khz;
+
+	if (!(__raw_readl((void __iomem *)0xb8000044) & BIT(5)))
+		return sysfs_emit(buf, "0\n");
+	if (!(__raw_readl((void __iomem *)0xb8000204) & BIT(5)))
+		return -ENODATA;
+	pll = __raw_readl((void __iomem *)0xb8000200);
+	cmu = __raw_readl((void __iomem *)0xb8000390);
+	khz = (((pll >> 8) & 0x3f) + 2) * 25000;
+	if (cmu & 3)
+		khz >>= (cmu >> 4) & 7;
+	return sysfs_emit(buf, "%u\n", khz);
+}
+static DEVICE_ATTR_RO(rlx5281_clock_khz);
+static struct attribute *clock_attrs[] = {
+	&dev_attr_cpu_frequency_khz.attr,
+	&dev_attr_rlx5281_clock_khz.attr,
+	NULL
+};
 static const struct attribute_group clock_group = { .attrs = clock_attrs };
 static const struct attribute_group *clock_groups[] = { &clock_group, NULL };
 

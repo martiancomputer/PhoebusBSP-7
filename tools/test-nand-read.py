@@ -67,6 +67,17 @@ static unsigned nand_pending,nand_polls,overlaps,device_syncs,cpu_syncs,commands
 static bool nand_timeout,bch_timeout,array_timeout,controller_timeout,uncorrectable;
 static unsigned correction,freed;
 static u64 ticks;
+static unsigned delay_page, busy_samples;
+static bool stuck_cs;
+static u32 array_status(void){
+ if(feature!=0xc0)return 0;
+ if(column==delay_page && busy_samples){
+  busy_samples--;
+  ticks+=27*NSEC_PER_MSEC;
+  return 1U<<24;
+ }
+ return array_timeout?1U<<24:0;
+}
 static u8 flash(unsigned page,unsigned col){if(page==7 || (col>=2048&&col<2050))return 255;return (page*19+col*13+37)%251;}
 static unsigned find(dma_addr_t dma,unsigned *off){
  if(dma>=0x100000&&dma<0x101000){*off=dma-0x100000;return 0;}
@@ -81,12 +92,12 @@ static void finish_nand(void){unsigned off,id=find(dma_address,&off);assert(!off
 static u32 rd(void *base,unsigned reg){
  if(base==(void*)1){
   if(reg==SN_STATUS){if(nand_pending&&!nand_timeout&&nand_polls++>0)finish_nand();return cs|(nand_pending?SN_DMA_BUSY:0)|(controller_timeout?BIT(3):0);}
-  if(reg==SN_RDATA){if(last_op==0x0f)return (feature==0xc0&&array_timeout?1U:0)<<24;u32 v=0;for(unsigned i=0;i<4;i++)v|=(u32)flash(column,feature+i)<<(24-8*i);return v;}
+  if(reg==SN_RDATA){if(last_op==0x0f)return array_status();u32 v=0;for(unsigned i=0;i<4;i++)v|=(u32)flash(column,feature+i)<<(24-8*i);return v;}
  }else{assert(base==(void*)2);if(reg==ECC_STATUS)return bch_timeout?3:ecc_status;if(reg==ECC_CFG)return 0x00101003;}
  return 0;}
 static void wr(void *base,unsigned reg,u32 value){
  if(base==(void*)1){
-  if(reg==SN_CS){assert(!nand_pending);cs=value;return;}
+  if(reg==SN_CS){assert(!nand_pending);if(!stuck_cs)cs=value;return;}
   if(reg==SN_WDATA){assert(cs==0&&!nand_pending);last_op=value>>24;commands++;assert(last_op==0x13||last_op==0x0f||last_op==0x03||last_op==0x3b||last_op==0x6b);if(last_op==0x13)column=value&0xffffff;else if(last_op==0x0f)feature=(value>>16)&255;else feature=(value>>8)&0xffff;return;}
   if(reg==SN_DMA_ADDR){dma_address=value;return;}
   if(reg==SN_DMA_LEN){dma_len=value;return;}
@@ -118,7 +129,7 @@ static void init(struct phoebus_nand *n,unsigned buffers){
  for(unsigned i=0;i<buffers;i++){n->read_buf[i].cpu=cpu[i];n->read_buf[i].dma=0x200000+i*0x100000;n->read_buf[i].owner=NAND_BUF_CPU;}
  active=n;cs=1;column=last_op=feature=dma_address=dma_len=ecc_address=ecc_tag=ecc_status=0;
  nand_pending=nand_polls=overlaps=device_syncs=cpu_syncs=commands=schedules=0;
- nand_timeout=bch_timeout=array_timeout=controller_timeout=uncorrectable=false;correction=freed=0;ticks=0;
+ nand_timeout=bch_timeout=array_timeout=controller_timeout=uncorrectable=false;correction=freed=0;ticks=0;delay_page=busy_samples=0;stuck_cs=false;
 }
 '''
 suffix = r'''
@@ -138,6 +149,29 @@ int main(void){
  init(&n,2);assert(sn_cache_begin(&n,(struct nand_read_buf*)1)==-EINVAL);assert(!commands);assert(bch_decode_buffer(&n,(struct nand_read_buf*)1)==-EBUSY);
  u8 data[8192];struct mtd_oob_ops ops={.mode=MTD_OPS_PLACE_OOB,.datbuf=data,.len=4097};
  init(&n,2);assert(!nand_read_oob(&n.mtd,7,&ops));for(unsigned i=0;i<4097;i++)assert(data[i]==flash((i+7)/2048,(i+7)%2048));
+ /* A busy status sampled just before a long preemption is stale on resume.
+  * The next observation must distinguish ready from genuinely stuck. */
+ for(unsigned delayed=0;delayed<=1;delayed++){
+  init(&n,2);delay_page=delayed;busy_samples=1;
+  assert(!nand_read_oob(&n.mtd,2047,&ops));
+  assert(!n.poisoned&&!n.timeouts&&n.late_ready==1&&!busy_samples&&ops.retlen==ops.len);
+  for(unsigned i=0;i<ops.len;i++)assert(data[i]==flash((i+2047)/2048,(i+2047)%2048));
+ }
+ /* Unaligned, single-page UBIFS node read. No page command replay. */
+ init(&n,2);busy_samples=1;ops.len=1243;
+ assert(!nand_read_oob(&n.mtd,792,&ops)&&ops.retlen==1243);
+ assert(n.late_ready==1&&!n.poisoned&&n.dma_pages==1&&schedules==1);
+ for(unsigned i=0;i<ops.len;i++)assert(data[i]==flash(0,i+792));
+ init(&n,2);stuck_cs=true;
+ assert(nand_read_oob(&n.mtd,0,&ops)==-ETIMEDOUT&&n.poisoned&&n.timeouts==1);
+ assert(!commands&&!ops.retlen&&!n.dma_active);
+ init(&n,2);array_timeout=true;
+ assert(nand_read_oob(&n.mtd,0,&ops)==-ETIMEDOUT&&n.poisoned&&n.timeouts==1);
+ assert(!ops.retlen&&!n.dma_active&&cs==1);
+ init(&n,2);busy_samples=2;
+ assert(nand_read_oob(&n.mtd,0,&ops)==-ETIMEDOUT&&n.poisoned&&n.timeouts==1);
+ assert(!busy_samples&&!ops.retlen&&!n.dma_active&&cs==1&&!n.late_ready);
+ puts("PASS preempted busy sample, read-ahead, persistent array timeout");
  init(&n,2);ops.len=4096;assert(nand_read_oob(&n.mtd,CHIP_BYTES-2048,&ops)==-EINVAL&&ops.retlen==2048&&!nand_pending);
  init(&n,2);uncorrectable=true;ops.len=6144;assert(nand_read_oob(&n.mtd,0,&ops)==-EBADMSG&&ops.retlen==6144);assert(n.mtd.ecc_stats.failed==12&&!n.dma_active);
  init(&n,2);bch_timeout=true;assert(nand_read_oob(&n.mtd,0,&ops)==-ETIMEDOUT&&n.poisoned);assert(n.read_buf[0].owner==NAND_BUF_BCH);assert(!n.dma_active&&n.read_buf[1].owner==NAND_BUF_CPU);unsigned before=commands;assert(nand_read_oob(&n.mtd,0,&ops)==-EIO&&commands==before);

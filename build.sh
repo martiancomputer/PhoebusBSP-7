@@ -163,6 +163,7 @@ patch --batch --forward --fuzz=0 -d "$K" -p1 < "$BSP/patches/kmemleak-boot-pool-
 patch --batch --forward --fuzz=0 -d "$K" -p1 < "$BSP/patches/sched-mm-cid-lazy-irq-work.patch"
 patch --batch --forward --fuzz=0 -d "$K" -p1 < "$BSP/patches/rtl9607c-runtime-sections-keep.patch"
 patch --batch --forward --fuzz=0 -d "$K" -p1 < "$BSP/patches/rtl9607c-ubifs-zstd-on-demand.patch"
+patch --batch --forward --fuzz=0 -d "$K" -p1 < "$BSP/patches/rtl9607c-large-sheaves.patch"
 patch --batch --forward --fuzz=0 -d "$K" -p1 < "$BSP/patches/rtl9607c-compact-amsdu.patch"
 # The combined trial keeps the 1.52 5 GHz pool when testing 2.4 GHz.
 for band in 5g 2g; do

@@ -136,20 +136,21 @@ done
 #     undefined reference to `crypto_bignum_deinit'
 # The shipped hostapd.conf uses `wpa_key_mgmt=WPA-PSK SAE` and `sae_pwe=2`, so
 # SAE is not optional here -- build openssl and use CONFIG_TLS=openssl.
-if [ ! -f "$STAGING/.openssl-$OPENSSL_VER-runtime-paths" ]; then
+if [ ! -f "$STAGING/.openssl-$OPENSSL_VER-mips32r2-interaptiv" ]; then
 	say "openssl-$OPENSSL_VER LTS (static libcrypto/libssl for SAE)"
 	fetch_source "openssl-$OPENSSL_VER" "$OPENSSL_URL" "$OPENSSL_SHA256" \
 		"openssl-$OPENSSL_VER.tar.gz" "$WORK/openssl"
 	( cd "$WORK/openssl"
 	  export PATH="$(dirname "$(command -v "${CROSS_COMPILE}gcc")"):$PATH"
 	  OPENSSL_CROSS=$(basename "$CROSS_COMPILE")
-	  ./Configure linux-mips32 --prefix=/usr --openssldir=/etc/ssl --libdir=lib \
+	  # The generic OpenSSL o32 profile otherwise defaults to MIPS II.
+	  ./Configure linux-mips32 -march=mips32r2 -mtune=interaptiv --prefix=/usr --openssldir=/etc/ssl --libdir=lib \
 	      --cross-compile-prefix="$OPENSSL_CROSS" \
 	      no-shared no-async no-dso no-engine no-tests no-ssl3 no-comp >/dev/null
 	  make -j"$(nproc)" build_libs >/dev/null
 	  make DESTDIR="$WORK/openssl-install" install_dev >/dev/null
 	  cp -a "$WORK/openssl-install/usr/." "$STAGING/" )
-	touch "$STAGING/.openssl-$OPENSSL_VER-runtime-paths"
+	touch "$STAGING/.openssl-$OPENSSL_VER-mips32r2-interaptiv"
 fi
 
 # --- 3. hostapd ------------------------------------------------------------
@@ -424,12 +425,15 @@ if [ -d "$BSP/sdk/rootfs/usr" ]; then
 	[ -f "$OUT/usr/bin/sys-diag" ] && chmod 0755 "$OUT/usr/bin/sys-diag"
 fi
 
+say "strongSwan (IKEv2 and route-based IPsec)"
+CROSS_COMPILE="$CROSS_COMPILE" bash "$BSP/tools/build-strongswan.sh" "$OUT" "$STAGING" "$WORK/strongswan"
 "$BSP/tools/build-access-guard.sh" "$OUT"
 if [ "${ADGUARD_HOME:-0}" = 1 ]; then
   ADGUARD_HOME=1 "$BSP/tools/build-adguard.sh" "$OUT"
 fi
 # --- 10. guard: every binary the boot bundle execs must now exist -----------
 sh "$BSP/tools/build-ui-packages.sh" "$OUT"
+ARGON2_CFLAGS="-Os -march=mips32r2 -mtune=interaptiv" \
 ARGON2_SRC="${ARGON2_SRC:-$BSP/build/crypto-bench/argon2-src}" \
 BSP_REVISION="$(git -C "$BSP" rev-parse --short HEAD)" \
 	"$BSP/sdk/management/build.sh" "$OUT" "$STAGING" "$BSP/build/management"

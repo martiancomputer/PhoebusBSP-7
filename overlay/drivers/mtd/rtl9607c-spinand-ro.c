@@ -66,7 +66,7 @@ struct phoebus_nand {
 	bool poisoned, dma_active, fast_read;
 	u8 read_width;
 	struct nand_read_buf read_buf[2], *active_read;
-	u64 dma_pages, overlapped_pages;
+	u64 dma_pages, overlapped_pages, late_ready;
 };
 
 #ifdef CONFIG_RTL9607C_SINGLE_UBI_LAYOUT
@@ -186,6 +186,8 @@ static int sn_select(struct phoebus_nand *n, bool inactive)
 	if (ret) {
 		n->timeouts++;
 		n->poisoned = true;
+		dev_err_ratelimited(n->dev, "chip select timeout (inactive=%u status=%08x)\n",
+				    inactive, status);
 	}
 	return ret;
 }
@@ -223,24 +225,36 @@ static int sn_start_page(struct phoebus_nand *n, u32 page)
 static int sn_finish_page(struct phoebus_nand *n, u32 page)
 {
 	u64 deadline = ktime_get_ns() + 10 * NSEC_PER_MSEC;
-	unsigned int tries;
+	unsigned int remaining = 10000;
+	bool expired = false;
 	u8 status;
 	int ret;
 
-	for (tries = 0; tries < 10000; tries++) {
+	for (;;) {
 		ret = sn_feature(n, 0xc0, &status);
 		if (ret)
 			return ret;
 		if (!(status & BIT(0))) {
+			if (expired)
+				n->late_ready++;
 			n->last_page = page;
 			return 0;
 		}
-		if (ktime_get_ns() >= deadline)
+
+		/* A task can be preempted after sampling BUSY. As in iopoll,
+		 * require a fresh sample after expiry before quarantining all
+		 * flash I/O. Never retry a failed command or restart the read.
+		 */
+		if (expired)
 			break;
-		udelay(1);
+		expired = --remaining == 0 || ktime_get_ns() >= deadline;
+		if (!expired)
+			udelay(1);
 	}
 	n->timeouts++;
 	n->poisoned = true;
+	dev_err_ratelimited(n->dev, "page %u still busy after final status read (%02x)\n",
+			    page, status);
 	return -ETIMEDOUT;
 }
 
@@ -917,10 +931,10 @@ static ssize_t telemetry_show(struct device *dev, struct device_attribute *attr,
 			n->pages, n->raw_pages, n->bch_sectors, n->corrected, n->failed, n->timeouts,
 			n->bad_queries, n->marker_reads, n->poisoned, n->last_page,
 			n->last_ecc_page, n->last_ecc);
-	len += sysfs_emit_at(buf, len, "read_lanes=%u cached_buffers=%u dma_pages=%llu overlapped_pages=%llu\n",
+	len += sysfs_emit_at(buf, len, "read_lanes=%u cached_buffers=%u dma_pages=%llu overlapped_pages=%llu late_ready=%llu\n",
 			     n->read_width == 2 ? 4 : n->read_width == 1 ? 2 : 1,
 			     !!n->read_buf[0].cpu + !!n->read_buf[1].cpu,
-			     n->dma_pages, n->overlapped_pages);
+			     n->dma_pages, n->overlapped_pages, n->late_ready);
 	mutex_unlock(&n->lock);
 	return len;
 }

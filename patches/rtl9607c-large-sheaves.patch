@@ -1,0 +1,18 @@
+--- a/mm/slub.c
++++ b/mm/slub.c
+@@ -8032,6 +8032,15 @@
+ 	else
+ 		capacity = 60;
+ 
++	/*
++	 * On RTL9607C the allocation granularity rounds even a four-entry
++	 * pointer array up to space for 27 objects. For page-sized objects
++	 * those spare pointers can pin hundreds of KiB per CPU. Keep the
++	 * normal large-object batch counts and any explicit prefill request.
++	 */
++	if (IS_ENABLED(CONFIG_RTL9607C) && s->size >= 1024)
++		return max(capacity, args->sheaf_capacity);
++
+ 	/* Increment capacity to make sheaf exactly a kmalloc size bucket */
+ 	size = struct_size_t(struct slab_sheaf, objects, capacity);
+ 	size = kmalloc_size_roundup(size);
