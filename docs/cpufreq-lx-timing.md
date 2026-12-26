@@ -1,6 +1,6 @@
 # RTL9607Cv2 CPU frequency and invariant LX timing
 
-This is a RAM-boot validation candidate. Compilation and host tests do not establish hardware timing accuracy or overclock stability. Factory operation remains 900 MHz. The table also includes 1200 MHz and two experimental turbo operating points, Normal Boost at 1400 MHz and Super Boost at 1600 MHz. There is no voltage-control implementation or claimed power measurement.
+Phoebus supports 900 MHz (factory default), 1200 MHz, Normal Boost at 1400 MHz and Super Boost at 1600 MHz on the Archer AX10 v3. Boost is an opt-in overclock. These are project-supported settings, not manufacturer speed ratings. The platform does not adjust voltage.
 
 ## Timebase and transitions
 
@@ -10,7 +10,7 @@ The platform clock provider preserves unrelated PLL fields and accepts 900, 1200
 
 GIC is not registered as a clocksource or scheduler clock on this DT profile. Its fallback clockevents retain the upstream rate-change notifier, with the cached rate updated for subsequent CPU hotplug. LX clockevents have higher priority and their deadlines do not scale with the CPU. The target configuration does not enable CP0 Count as a clocksource or clockevent. Existing MIPS CPUFreq notification adjusts delay-loop calibration; governors, OPP and cpufreq-dt algorithms remain upstream.
 
-The four CPU nodes share one clock and an `opp-shared` table. The initial governor is `userspace`; automatic governors are compiled but must not be selected until manual transition tests pass. Standard boost control is required to admit the experimental turbo OPP.
+The four CPU nodes share one clock and an `opp-shared` table. The initial governor is `userspace`; automatic governors are compiled but must not be selected until manual transition tests pass. Standard boost control is required to admit the supported boost rates.
 
 ## Thermal integration
 
@@ -29,7 +29,7 @@ Keep recovery and a serial console available. Boot only into RAM. Do not change 
    python3 tools/check-timekeeping.py --host '<user>@<router>' --socket '<control-socket>' --runs 5 --short 2 --long 20
    ```
 
-5. Manually select 1200000 kHz with standard CPUFreq sysfs or cpupower, then repeat the independent test. Repeat at 900000 kHz. For the experimental tests, explicitly select Normal Boost at 1400000 kHz first. Check the effective policy ceiling at each stage. After validation, test Super Boost at 1600000 kHz separately and verify rollback to 1400000 kHz and then 900000 kHz.
+5. Manually select 1200000 kHz with standard CPUFreq sysfs or cpupower, then repeat the independent test. Repeat at 900000 kHz. For boost validation, explicitly select Normal Boost at 1400000 kHz first. Check the effective policy ceiling at each stage. After validation, test Super Boost at 1600000 kHz separately and verify rollback to 1400000 kHz and then 900000 kHz.
 6. Compare longer wall-clock intervals, including several 28-bit timer wraps, against an independent host. Exercise short timer deadlines, monotonic reads, networking and CPU hotplug during repeated manual transitions. Suspend/resume is not validated by this work.
 7. Run bounded computational correctness and thermal/network load tests at each OPP. Retain raw results with build artifacts. Do not enable automatic governors if monotonicity, timer delivery, delay calibration or thermal constraints fail.
 
@@ -42,11 +42,17 @@ selection stays manual at 900 MHz. Automatic selection requires a positive
 operator declaration that the timing checks above have passed on this
 firmware. An old benchmark by itself does not validate a new kernel build.
 Both boost levels require explicit manual approval and last only for
-the current boot. The selected rate also sets the policy ceiling.
+the current boot. Both userspace and performance support these rates.
+Performance requests the selected ceiling subject to thermal limits.
+Dynamic governors remain restricted to non-boost rates.
 Super Boost requires a sensor reading below 67 °C at admission. This
-check does not change the kernel passive trip at 70 °C. A five-minute
-RAM-only experiment at 1600 MHz on one board does not establish production
-stability or validate the CPUFreq transition path.
+check does not change the kernel passive trip at 70 °C. The four-VPE RAM test verified 52,044 CRC blocks in 300 seconds at
+1600 MHz with a peak of 57.2 °C. This test used direct PLL control.
+The operator also reported hours of CPUFreq operation and could not
+reproduce an earlier reset before a subsequent power outage interrupted
+testing. The cause of the earlier reset remains unknown. The performance
+governor integration has passed simulated transitions and browser tests.
+On-board validation of that specific path is pending.
 After reboot the factory policy applies unless a normal policy has been
 confirmed instead. The adapter refuses unexpected CPU groups, a different
 clocksource, unsupported rates and governors, or elevated clocks without

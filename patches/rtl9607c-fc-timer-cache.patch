@@ -1,0 +1,32 @@
+--- a/drivers/net/ethernet/realtek/rtl86900/FleetConntrackDriver/src/rtk_fc_mgr.c
++++ b/drivers/net/ethernet/realtek/rtl86900/FleetConntrackDriver/src/rtk_fc_mgr.c
+@@ -957,6 +957,10 @@
+ 	int percpu_all_size=0;
+ 	int ret;
+ 
++	ret = rtk_fc_timer_cache_init();
++	if (ret)
++		return ret;
++
+ 	memset(&fc_mgr_db, 0, sizeof(fc_mgr_db));
+ 	//fc_mgr_db.debug_prk = 1;
+ 
+@@ -1138,6 +1142,7 @@
+ 
+     /* Remove netfilter hooks, then tear down the core. */
+     rtk_fc_helper_exit();
++    rtk_fc_timer_cache_exit();
+ }
+ 
+ 
+--- a/drivers/net/ethernet/realtek/rtl86900/FleetConntrackDriver/include/rtk_fc_helper.h
++++ b/drivers/net/ethernet/realtek/rtl86900/FleetConntrackDriver/include/rtk_fc_helper.h
+@@ -1720,6 +1720,8 @@
+ unsigned int rtk_fc_mgr_proc_inode_id_get(struct proc_dir_entry *pProc_dir);
+ 
+ 
++int rtk_fc_timer_cache_init(void);
++void rtk_fc_timer_cache_exit(void);
+ void *rtk_fc_mgr_timer_list_kmalloc(void);
+ void rtk_fc_mgr_timer_list_kfree(rtk_fc_timer_list_t *timerList);
+ int rtk_fc_mgr_skipHwlookUp_stat_set(rtk_fc_skipHwlookUp_stat_t skipHwlookUp_stat);

@@ -44,7 +44,7 @@ done
 "$BSP/tools/build-tailscale-runtime.sh" "$OUT"
 mkdir -p "$OUT/usr/share/router-mgmt"
 cat > "$OUT/usr/share/router-mgmt/packages.json" <<'EOF'
-{"wireguard_tools":"1.0.20260223","iproute2":"7.3.0","tailscale":"1.104.5","tailscale_features":["osrouter","nattraversal","useexitnode","advertiseexitnode","advertiseroutes","useroutes","routecheck","dns","health"],"tailscale_autostart":false,"vpn_routes_changed":false,"ntp":"BusyBox outbound client, enabled by default","iw":"6.17","ipset":"7.24","ppp":"2.5.4","dhcpcd":"10.5.2","radvd":"2.21","ca_bundle":"Mozilla 2026-10-20"}
+{"wireguard_tools":"1.0.20260223","iproute2":"7.3.0","tailscale":"1.106.7","tailscale_features":["osrouter","nattraversal","useexitnode","advertiseexitnode","advertiseroutes","useroutes","routecheck","dns","health"],"tailscale_autostart":false,"vpn_routes_changed":false,"ntp":"BusyBox outbound client, enabled by default","iw":"6.17","ipset":"7.24","ppp":"2.5.5","dhcpcd":"10.5.3","radvd":"2.21","ca_bundle":"Mozilla 2026-12-03"}
 EOF
 
 "$BSP/tools/build-config-packages.sh" "$OUT"

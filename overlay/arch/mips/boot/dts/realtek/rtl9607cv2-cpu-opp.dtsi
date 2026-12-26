@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Shared CPU domain. Turbo OPP is experimental and requires explicit boost. */
+/* Shared CPU domain. Both supported turbo OPPs require explicit boost. */
 / {
 	cpu_opp_table: opp-table-cpu {
 		compatible = "operating-points-v2";

@@ -1,5 +1,5 @@
 diff --git a/ipn/localapi/localapi.go b/ipn/localapi/localapi.go
-index cf463f634bb4a783b82de2f7d256c46e4eae55cd..dc074d3631168db7e40238dbfe13968355819ef0 100644
+index fa7ea183279fa434a8b117e32f7ba68a693a98a6..3fd0b8dfb35557a925c78a8d4dade017445d66c5 100644
 --- a/ipn/localapi/localapi.go
 +++ b/ipn/localapi/localapi.go
 @@ -85,6 +85,7 @@
@@ -10,7 +10,7 @@ index cf463f634bb4a783b82de2f7d256c46e4eae55cd..dc074d3631168db7e40238dbfe139683
  	"reload-config":        (*Handler).reloadConfig,
  	"reset-auth":           (*Handler).serveResetAuth,
  	"services":             (*Handler).serveServices,
-@@ -1950,3 +1951,18 @@ func (h *Handler) serveGetAppcRouteInfo(w http.ResponseWriter, r *http.Request)
+@@ -1969,3 +1970,18 @@ func (h *Handler) serveGetAppcRouteInfo(w http.ResponseWriter, r *http.Request)
  	w.Header().Set("Content-Type", "application/json")
  	json.NewEncoder(w).Encode(res)
  }
@@ -30,10 +30,10 @@ index cf463f634bb4a783b82de2f7d256c46e4eae55cd..dc074d3631168db7e40238dbfe139683
 +	w.WriteHeader(http.StatusNoContent)
 +}
 diff --git a/net/netmon/netmon.go b/net/netmon/netmon.go
-index 232ddb41c3a2223c0c3bf99390f5b29a1dc6431a..df4aa43954237269d7264750645d4a32f04ae1c0 100644
+index f7e432d5d6294f5f760af5de3cc31966d1f212bf..114d51760a7447d4e64629b6514048e9d9ee21e7 100644
 --- a/net/netmon/netmon.go
 +++ b/net/netmon/netmon.go
-@@ -274,6 +274,12 @@ func (cd *ChangeDelta) isInterestingInterfaceChange() bool {
+@@ -278,6 +278,12 @@ func (cd *ChangeDelta) isInterestingInterfaceChange() bool {
  		return true
  	}
  

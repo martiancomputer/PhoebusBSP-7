@@ -49,8 +49,8 @@ WT_SRC="$VENDOR_SDK/user/wireless_tools"
 #     dnsmasq.h:67:10: fatal error: rtk/options.h: No such file or directory
 # Upstream 2.90 is fetched and pinned by hash instead. That also matches the
 # version the SDK's dnsmasq.conf was written against.
-DROPBEAR_VER=2026.94
-DROPBEAR_SHA256=e098034a843699200c8c977a991fff73159735bf795d5f72ef672c41a6b1ae81
+DROPBEAR_VER=2026.95
+DROPBEAR_SHA256=931b8ed5e8f5493951af656bf0e52164e7cc49a073f8942fabb580472680ad36
 DROPBEAR_URL="https://matt.ucc.asn.au/dropbear/releases/dropbear-$DROPBEAR_VER.tar.bz2"
 DNSMASQ_VER=2.93
 DNSMASQ_SHA256=0c00d4e5c97c8306e5fb932b348b34269c9c29a0e7df0e8e82958b407092bc19
@@ -58,14 +58,14 @@ DNSMASQ_URL="https://thekelleys.org.uk/dnsmasq/dnsmasq-$DNSMASQ_VER.tar.xz"
 LIBNL_VER=3.12.0
 LIBNL_SHA256=fc51ca7196f1a3f5fdf6ffd3864b50f4f9c02333be28be4eeca057e103c0dd18
 LIBNL_URL="https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-$LIBNL_VER.tar.gz"
-HOSTAPD_VER=2.12
-HOSTAPD_SHA256=f43502561c28ba47ab77e18e1a973d07361c68cc8b14178e619bd5796b70eabd
+HOSTAPD_VER=2.12.2
+HOSTAPD_SHA256=f5288647328d761c618929a5b3f012ab534bbaaff597975f4f53332126e31f44
 HOSTAPD_URL="https://w1.fi/releases/hostapd-$HOSTAPD_VER.tar.gz"
 IPTABLES_VER=1.8.13
 IPTABLES_SHA256=1afcd33da9e8f913ace6a2126788162e207e26f5d5e29c6573c0e581ffc58b99
 IPTABLES_URL="https://www.netfilter.org/projects/iptables/files/iptables-$IPTABLES_VER.tar.xz"
-OPENSSL_VER=3.5.8
-OPENSSL_SHA256=a8f84a39918ec6415ce765d9b429d313ba97b8143169c172e734b9514464f5b2
+OPENSSL_VER=3.5.10
+OPENSSL_SHA256=809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
 OPENSSL_URL="https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VER/openssl-$OPENSSL_VER.tar.gz"
 
 missing=""
@@ -282,30 +282,17 @@ cp -a "$SYSROOT/lib/libresolv.so.2" "$OUT/lib/" 2>/dev/null || true
 # --- 5. libxcrypt (dropbear password auth needs crypt()) -------------------
 # The bootlin glibc sysroot ships no crypt.h and no libcrypt, so dropbear stops
 # with:  sysoptions.h:239: #error "DROPBEAR_SVR_PASSWORD_AUTH requires `crypt()'."
-# libxcrypt is NOT in the vendor GPL drop, so it has to be found separately.
-if [ ! -f "$STAGING/lib/libcrypt.a" ]; then
-	if [ -z "$LIBXCRYPT_SRC" ]; then
-		for c in "$BSP/../OpenWRT1500/sdk-rtl9607c-6.18/net-build/libxcrypt" \
-		         "$HOME/OpenWRT1500/sdk-rtl9607c-6.18/net-build/libxcrypt" \
-		         "$VENDOR_SDK/lib/libxcrypt"; do
-			[ -f "$c/configure" ] && { LIBXCRYPT_SRC=$(cd "$c" && pwd); break; }
-		done
-	fi
-	if [ -z "$LIBXCRYPT_SRC" ]; then
-		echo "ERROR: libxcrypt source not found, and the toolchain sysroot has no crypt()." >&2
-		echo "  dropbear's password auth cannot be built without it, and the image" >&2
-		echo "  provisions an admin password hash in /etc/shadow, so pubkey-only is" >&2
-		echo "  not a usable fallback here." >&2
-		echo "  Set LIBXCRYPT_SRC=/path/to/libxcrypt (4.4.x) and re-run." >&2
-		exit 1
-	fi
-	say "libxcrypt $(basename "$LIBXCRYPT_SRC") (static libcrypt for dropbear)"
-	rm -rf "$WORK/libxcrypt"; cp -a "$LIBXCRYPT_SRC" "$WORK/libxcrypt"
-	( cd "$WORK/libxcrypt"
-	  make clean >/dev/null 2>&1 || true
-	  ./configure --host="$HOST" --prefix="$STAGING" \
-	              --disable-shared --enable-static --disable-werror >/dev/null
-	  make -j"$(nproc)" >/dev/null && make install >/dev/null )
+LIBXCRYPT_VER=4.5.2
+LIBXCRYPT_SHA256=71513a31c01a428bccd5367a32fd95f115d6dac50fb5b60c779d5c7942aec071
+if [ ! -f "$STAGING/lib/libcrypt.a" ] || [ ! -f "$STAGING/.libxcrypt-$LIBXCRYPT_VER" ]; then
+    say "libxcrypt-$LIBXCRYPT_VER (static libcrypt for dropbear)"
+    fetch_source "libxcrypt-$LIBXCRYPT_VER" \
+        "https://github.com/besser82/libxcrypt/releases/download/v$LIBXCRYPT_VER/libxcrypt-$LIBXCRYPT_VER.tar.xz" \
+        "$LIBXCRYPT_SHA256" "libxcrypt-$LIBXCRYPT_VER.tar.xz" "$WORK/libxcrypt"
+    ( cd "$WORK/libxcrypt"
+      ./configure --host="$HOST" --prefix="$STAGING" --disable-shared --enable-static --disable-werror
+      make -j"$(nproc)" && make install )
+    touch "$STAGING/.libxcrypt-$LIBXCRYPT_VER"
 fi
 
 # --- 6. dropbear -----------------------------------------------------------
@@ -392,6 +379,8 @@ if [ ! -f "$TAR" ] || ! echo "$DNSMASQ_SHA256  $TAR" | sha256sum -c - >/dev/null
 fi
 rm -rf "$WORK/dnsmasq"; mkdir -p "$WORK/dnsmasq"
 tar xf "$TAR" -C "$WORK/dnsmasq" --strip-components=1
+# Backport upstream 7719737f3687a2e8e98d8ede31e4f1a006f2deea.
+patch --batch --fuzz=0 -d "$WORK/dnsmasq" -p1 < "$BSP/patches/dnsmasq/CVE-2026-93008.patch"
 ( cd "$WORK/dnsmasq"
   make -j"$(nproc)" \
        CC="${CROSS_COMPILE}gcc" \

@@ -24,6 +24,7 @@ struct irq_work { void (*func)(struct irq_work *); };
 struct cpumask {unsigned int n;};
 struct mm_mm_cid {
  unsigned users, mode, pcpu_thrs, nr_cpus_allowed, update_deferred;
+ bool irq_work_published;
  int lock, mutex, work;
  struct irq_work irq_work;
 };
@@ -63,6 +64,7 @@ source += extract(sched,'void sched_mm_cid_exit(struct task_struct *t)\n{','void
 source += r'''
 static void test_cid(void) {
  struct mm_struct m={0};
+ m.mm_cid.irq_work.func=mm_cid_irq_work;
  struct task_struct t={&m,{1}};
  current=&t;
  struct cpumask mask={4};
@@ -71,10 +73,10 @@ static void test_cid(void) {
  assert(!irq_syncs&&!cancels&&!lock_depth&&!m.mm_cid.users);
  m.mm_cid.mode=1;m.mm_cid.users=1;racing=1;
  mm_update_cpus_allowed(&m,&mask);
- assert(!queues&&!lock_depth&&!m.mm_cid.irq_work.func);
+ assert(!queues&&!lock_depth&&!m.mm_cid.irq_work_published && m.mm_cid.irq_work.func==mm_cid_irq_work);
  m.mm_cid.users=2;t.mm_cid.active=1;
  mm_update_cpus_allowed(&m,&mask);
- assert(queues==1&&!lock_depth);
+ assert(queues==1&&!lock_depth&&m.mm_cid.irq_work_published);
  mask.n=5;mm_update_cpus_allowed(&m,&mask);
  assert(queues==1);
  sched_mm_cid_exit(&t);assert(!irq_syncs&&!cancels&&!lock_depth);

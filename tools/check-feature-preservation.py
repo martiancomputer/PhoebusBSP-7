@@ -64,7 +64,17 @@ def check(root, config, manifest, baseline):
     for symbol in disabled:
         if symbol in actual:
             errors.append(f'Unexpected board feature enabled: {symbol}')
+    # GCC optimization is a mutually exclusive Kconfig choice. Require
+    # the board's selected strategy and continue checking every feature.
+    strategy = manifest.get('compiler_optimization')
+    choices = {'CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE', 'CONFIG_CC_OPTIMIZE_FOR_SIZE'}
+    if strategy is not None and (strategy not in choices or
+                                 {s for s in choices if s in actual} != {strategy} or
+                                 actual.get(strategy) != 'y'):
+        errors.append('Invalid compiler optimization selection')
     for symbol, before in baseline['kconfig_enabled'].items():
+        if strategy is not None and symbol in choices:
+            continue
         if symbol in disabled:
             continue
         after = actual.get(symbol, 'n')
@@ -90,7 +100,7 @@ def main():
         return 1
     print(f"PASS: {len(baseline['regular_files'])} baseline files, "
           f"{len(manifest['required_executables'])} executable entrypoints and "
-          f"{len(set(baseline['kconfig_enabled']) - set(manifest.get('board_disabled_kconfig', [])))} enabled Kconfig symbols preserved "
+          f"{len(set(baseline['kconfig_enabled']) - set(manifest.get('board_disabled_kconfig', [])))} baseline Kconfig requirements checked "
           f"from {baseline['release']}; hardware acceptance remains separate")
     return 0
 

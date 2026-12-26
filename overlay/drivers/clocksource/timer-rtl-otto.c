@@ -201,7 +201,7 @@ static u64 rttm_read_clocksource(struct clocksource *cs)
 static DEFINE_PER_CPU(struct timer_of, rttm_to) = {
 	.flags				= TIMER_OF_BASE | TIMER_OF_CLOCK | TIMER_OF_IRQ,
 	.of_irq = {
-		.flags			= IRQF_PERCPU | IRQF_TIMER,
+		.flags			= IRQF_PERCPU | IRQF_TIMER | IRQF_NO_AUTOEN,
 		.handler		= rttm_timer_interrupt,
 	},
 	.clkevt = {
@@ -263,8 +263,20 @@ static int rttm_cpu_starting(unsigned int cpu)
 		return -EINVAL;
 	clockevents_config_and_register(&to->clkevt, RTTM_TICKS_PER_SEC,
 					RTTM_MIN_DELTA, RTTM_MAX_DELTA);
+	/* No inherited interrupt may run before the clockevent is bound. */
+	enable_irq(to->of_irq.irq);
 	rttm_enable_irq(to->of_base.base);
 
+	return 0;
+}
+
+static int rttm_cpu_dying(unsigned int cpu)
+{
+	struct timer_of *to = per_cpu_ptr(&rttm_to, cpu);
+
+	disable_irq_nosync(to->of_irq.irq);
+	rttm_disable_irq(to->of_base.base);
+	rttm_stop_timer(to->of_base.base);
 	return 0;
 }
 
@@ -285,6 +297,7 @@ static int __init rttm_probe(struct device_node *np)
 			pr_err("setup of timer %d failed\n", cpu);
 			goto rollback;
 		}
+		rttm_disable_irq(to->of_base.base);
 		rttm_setup_timer(to->of_base.base);
 	}
 
@@ -324,7 +337,7 @@ static int __init rttm_probe(struct device_node *np)
 
 	ret = cpuhp_setup_state(CPUHP_AP_REALTEK_TIMER_STARTING,
 				"timer/realtek:online",
-				rttm_cpu_starting, NULL);
+				rttm_cpu_starting, rttm_cpu_dying);
 	if (ret >= 0)
 		WRITE_ONCE(otto_timing_ready, true);
 	if (ret < 0)

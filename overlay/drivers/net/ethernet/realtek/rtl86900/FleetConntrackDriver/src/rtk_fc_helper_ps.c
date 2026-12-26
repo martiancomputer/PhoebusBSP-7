@@ -13,6 +13,7 @@
 
 #include <net/netfilter/nf_conntrack.h>
 #include <linux/spinlock.h>
+#include <linux/slab.h>
 #include <linux/version.h>
 #include <linux/proc_fs.h>
 #include <linux/vmalloc.h>
@@ -3636,21 +3637,33 @@ unsigned int rtk_fc_mgr_proc_inode_id_get(struct proc_dir_entry *pProc_dir)
 	return proc_entry_inode_id(pProc_dir);
 }
 
+/* These are CPU-only timers. General kmalloc rounds each to the
+ * platform DMA minimum, wasting space across both fragment tables.
+ */
+static struct kmem_cache *fc_timer_cache;
+
+int rtk_fc_timer_cache_init(void)
+{
+	fc_timer_cache = kmem_cache_create("rtk_fc_timer",
+					  sizeof(rtk_fc_timer_list_t), 0, 0, NULL);
+	return fc_timer_cache ? 0 : -ENOMEM;
+}
+
+void rtk_fc_timer_cache_exit(void)
+{
+	kmem_cache_destroy(fc_timer_cache);
+	fc_timer_cache = NULL;
+}
+
 void *rtk_fc_mgr_timer_list_kmalloc(void)
 {
-	void *timerList = NULL;
-	timerList = kmalloc(sizeof(rtk_fc_timer_list_t), GFP_ATOMIC);
-	if(timerList)
-		memset(timerList, 0, sizeof(rtk_fc_timer_list_t));
-
-	return timerList;
+	return kmem_cache_zalloc(fc_timer_cache, GFP_ATOMIC);
 }
 
 void rtk_fc_mgr_timer_list_kfree(rtk_fc_timer_list_t *timerList)
 {
-	if(timerList)
-		kfree(timerList);
-	return;
+	if (timerList)
+		kmem_cache_free(fc_timer_cache, timerList);
 }
 
 int rtk_fc_mgr_skipHwlookUp_stat_set(rtk_fc_skipHwlookUp_stat_t skipHwlookUp_stat)

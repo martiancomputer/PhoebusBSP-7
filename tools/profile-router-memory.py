@@ -31,6 +31,15 @@ def stacks(lines):
             frames = []
 
 
+def owner_summary(entries):
+    # Large kmalloc pages count as slab but have no named SLUB cache.
+    # Use all stacks before truncation, and count each stack only once.
+    large = sum(n for n, frames in entries
+                if any(f.split('+', 1)[0].lstrip('_').startswith('kmalloc_large')
+                       for f in frames))
+    return large * PAGE_KIB
+
+
 def counters(data):
     info, slab = data.split('slabinfo - version:', 1)
     mem = {line.split(':')[0]: int(line.split()[1])
@@ -44,7 +53,10 @@ def counters(data):
         caches[fields[0]] = dict(active=active, total=count, object_bytes=size,
                                  object_kib=count * size // 1024,
                                  estimated_kib=int(fields[5]) * int(fields[14]) * PAGE_KIB)
-    return dict(memory=mem, caches=caches, sockets=slab.split('sockets:')[-1].strip().splitlines()[:6])
+    cache_kib = sum(c['estimated_kib'] for c in caches.values())
+    return dict(memory=mem, caches=caches, cache_pages_kib=cache_kib,
+                slab_outside_caches_kib=mem['Slab'] - cache_kib,
+                sockets=slab.split('sockets:')[-1].strip().splitlines()[:6])
 
 
 def main():
@@ -84,7 +96,9 @@ def main():
             # per-page dumps, temporary files, and changing global thresholds.
             path = '/sys/kernel/debug/page_owner_stacks/show_stacks'
             data = read(f'if test -r {path}; then cat {path}; fi')
-            top = heapq.nlargest(TOP, stacks(data.splitlines()))
+            entries = list(stacks(data.splitlines()))
+            sample['large_kmalloc_kib'] = owner_summary(entries)
+            top = heapq.nlargest(TOP, entries)
             if not top or not top[0][0]:
                 raise SystemExit('No live page-owner stacks. Check page_owner=on, debugfs mount and root access.')
             sample['page_owners'] = [dict(pages=n, kib=n * PAGE_KIB, stack=frames)

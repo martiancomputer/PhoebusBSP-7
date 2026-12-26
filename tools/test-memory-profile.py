@@ -63,6 +63,16 @@ class ProfileTests(unittest.TestCase):
                 '  4096  2  example.c:20 fn:rx accurate:no', ' -4 1 ignored']
         self.assertEqual(list(profile.sites(rows)), [(4096, 2, 'example.c:20 fn:rx accurate:no')])
 
+    def test_slab_accounting(self):
+        raw = ('Slab: 48 kB\nslabinfo - version: 2.1\n# name\n'
+               'cache 5 8 4096 4 4 : tunables 0 0 0 : slabdata 1 2 0\n')
+        sample = profile.counters(raw)
+        self.assertEqual(sample['cache_pages_kib'], 32)
+        self.assertEqual(sample['slab_outside_caches_kib'], 16)
+        rows = [(4, ('___kmalloc_large_node+0x14', '__kmalloc_large_node_noprof+0x20')),
+                (8, ('alloc_slab_page+0x10',)), (12, ('__page_frag_alloc_align',))]
+        self.assertEqual(profile.owner_summary(rows), 16)
+
     def test_grouped_page_stacks(self):
         rows = [' alloc_pages+0x1/0x10', ' receive+0x2/0x20', 'nr_base_pages: 128',
                 '', ' other', 'nr_base_pages: 3', '', ' incomplete']

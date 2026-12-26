@@ -3,11 +3,11 @@
 set -eu
 OUT=${1:?rootfs staging directory required}
 BSP=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
-WORK="$BSP/build/ui-packages"
+WORK="$BSP/build/ui-packages/ts-1.106.7"
 mkdir -p "$WORK" "$OUT/usr/sbin" "$OUT/usr/bin"
-TSCOMMIT=73a48057aaf5f60e4f770b398e9b7af576b01dbe
+TSCOMMIT=d2641f8fb86254fe12d145ff57e6846603ef0257
 if [ ! -d "$WORK/tailscale/.git" ]; then
-    git clone --depth 1 --branch v1.104.5 https://github.com/tailscale/tailscale.git "$WORK/tailscale"
+    git clone --depth 1 --branch v1.106.7 https://github.com/tailscale/tailscale.git "$WORK/tailscale"
 fi
 [ "$(git -C "$WORK/tailscale" remote get-url origin)" = https://github.com/tailscale/tailscale.git ]
 [ "$(git -C "$WORK/tailscale" rev-parse HEAD)" = "$TSCOMMIT" ]
@@ -17,8 +17,9 @@ TS_PATCH="$BSP/patches/tailscale-filestore-durable.patch"
 TS_WAN_PATCH="$BSP/patches/tailscale-wan-link.patch"
 TS_PATCH_HASH=$(cat "$TS_PATCH" "$TS_WAN_PATCH" | sha256sum | cut -d' ' -f1)
 TS_BUILD="$WORK/tailscale-durable"
-if [ ! -f "$TS_BUILD/.git" ]; then
-    git -C "$WORK/tailscale" worktree add --detach "$TS_BUILD" "$TSCOMMIT"
+if [ ! -d "$TS_BUILD/.git" ]; then
+    git clone --no-checkout --local "$WORK/tailscale" "$TS_BUILD"
+    git -C "$TS_BUILD" checkout --detach "$TSCOMMIT"
 fi
 [ "$(git -C "$TS_BUILD" rev-parse HEAD)" = "$TSCOMMIT" ]
 for patch in "$TS_PATCH" "$TS_WAN_PATCH"; do

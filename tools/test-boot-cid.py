@@ -21,18 +21,19 @@ assert order('rtk_sdk_init6') < order('intr_bcaster_init6') < order('rtk_gmac_dr
 assert not any(l.endswith(' phoebus_wan_poll_thread') for l in symbols)
 core = (kernel/'kernel/sched/core.c').read_text()
 assert core.count('irq_work_queue(&mc->irq_work)')==1
-queue = core[core.index('static void mm_cid_irq_work(struct irq_work *work);'):core.index('static inline void mm_cid_complete_transit')]
+queue = core[core.index('static inline void mm_update_cpus_allowed(struct mm_struct *mm, const struct cpumask *affmsk)'):core.index('static inline void mm_cid_complete_transit')]
 exit_fn = core[core.index('void sched_mm_cid_exit(struct task_struct *t)'):core.index('void sched_mm_cid_before_execve')]
 def ordered(text,*steps):
     i=0
     for s in steps:
         i=text.index(s,i)+len(s)
 ordered(queue,'guard(raw_spinlock)(&mc->lock);','if (!mc->users)','return;',
-        'mc->irq_work.func = mm_cid_irq_work;', 'irq_work_queue(&mc->irq_work);')
+        'mc->irq_work_published = true;', 'irq_work_queue(&mc->irq_work);')
 ordered(exit_fn,'/* Last user */','scoped_guard(raw_spinlock_irq','sched_mm_cid_remove_user(t);',
-        'if (!mm->mm_cid.irq_work.func)','return;', 'irq_work_sync(', 'cancel_work_sync(')
-assert 'mm->mm_cid.irq_work = IRQ_WORK_INIT_HARD(NULL);' in core
-assert core.count('mc->irq_work.func =')==1
+        'if (!mm->mm_cid.irq_work_published)','return;', 'irq_work_sync(', 'cancel_work_sync(')
+assert 'mm->mm_cid.irq_work = IRQ_WORK_INIT_HARD(mm_cid_irq_work);' in core
+assert 'mc->irq_work.func =' not in core
+assert core.count('mm->mm_cid.irq_work_published = false;') == 1
 assert core.count('schedule_work(&mm->mm_cid.work)')==1
 assert 'synchronize_rcu();' in (kernel/'kernel/irq_work.c').read_text()
 print('PASS CID queue publication and last-user ordering, original RCU drain retained')

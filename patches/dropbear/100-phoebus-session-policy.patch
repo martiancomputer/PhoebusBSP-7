@@ -110,9 +110,9 @@
 --- a/src/session.h
 +++ b/src/session.h
 @@ -41,6 +41,14 @@
- #if DROPBEAR_PLUGIN
- #include "pubkeyapi.h"
- #endif
+ #include "chansession.h"
+ #include "dbutil.h"
+ #include "netio.h"
 +#if DROPBEAR_SERVER
 +void phoebus_ssh_authenticated(void);
 +void phoebus_ssh_failure(const char *method,const char *fp);
