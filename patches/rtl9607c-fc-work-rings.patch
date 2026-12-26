@@ -1,0 +1,110 @@
+--- /dev/null
++++ b/drivers/net/ethernet/realtek/rtl86900/FleetConntrackDriver/src/fc_work_storage.h
+@@ -0,0 +1,23 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef FC_WORK_STORAGE_H
++#define FC_WORK_STORAGE_H
++#include <linux/gfp.h>
++#include <linux/slab.h>
++
++static inline void *fc_work_alloc(size_t bytes)
++{
++	if (IS_ENABLED(CONFIG_RTL9607C) && bytes > PAGE_SIZE)
++		return alloc_pages_exact(bytes, GFP_ATOMIC | __GFP_ZERO);
++	return kzalloc(bytes, GFP_ATOMIC);
++}
++
++static inline void fc_work_free(void *work, size_t bytes)
++{
++	if (!work)
++		return;
++	if (IS_ENABLED(CONFIG_RTL9607C) && bytes > PAGE_SIZE)
++		free_pages_exact(work, bytes);
++	else
++		kfree(work);
++}
++#endif
+--- a/drivers/net/ethernet/realtek/rtl86900/FleetConntrackDriver/src/rtk_fc_helper_ps.c
++++ b/drivers/net/ethernet/realtek/rtl86900/FleetConntrackDriver/src/rtk_fc_helper_ps.c
+@@ -35,6 +35,7 @@
+ 
+ #include "rtk_fc_helper.h"
+ #include "rtk_fc_mgr.h"
++#include "fc_work_storage.h"
+ #include "rtk_fc_assistant.h"
+ 
+ #if defined(CONFIG_RTK_L34_XPON_PLATFORM)
+@@ -2381,6 +2382,9 @@
+ #endif
+ 
+ #if defined(CONFIG_RTK_L34_FC_IPI_NIC_TX)
++/* Use only for private CPU work arrays with a constant compile-time size.
++ * Queue occupancy and the runtime RX threshold are independent of capacity.
++ */
+ int rtk_fc_mgr_dispatch_nic_tx_ring_free(void)
+ {
+ 	int i;
+@@ -2396,7 +2400,7 @@
+ 			{
+ 				if(fc_mgr_db.nictx_work[i])
+ 				{
+-					kfree(fc_mgr_db.nictx_work[i]);
++					fc_work_free(fc_mgr_db.nictx_work[i], sizeof(rtk_fc_smp_nicTx_work_t) * MAX_FC_NIC_TX_QUEUE_SIZE);
+ 					fc_mgr_db.nictx_work[i] = NULL;
+ 				}
+ 				kfree(fc_mgr_db.nictx_ipi[i]);
+@@ -2435,7 +2439,7 @@
+ 
+ 			if(fc_mgr_db.nictx_work[i] == NULL)
+ 			{
+-				fc_mgr_db.nictx_work[i] = kzalloc(sizeof(rtk_fc_smp_nicTx_work_t) * MAX_FC_NIC_TX_QUEUE_SIZE, GFP_ATOMIC);
++				fc_mgr_db.nictx_work[i] = fc_work_alloc(sizeof(rtk_fc_smp_nicTx_work_t) * MAX_FC_NIC_TX_QUEUE_SIZE);
+ 				if(fc_mgr_db.nictx_work[i] == NULL)
+ 				{
+ 					FCMGR_ERR("alloc nictx_work for cpu %d failed", i);
+@@ -2468,7 +2472,7 @@
+ 			{
+ 				if(fc_mgr_db.wlanrx_work[i])
+ 				{
+-					kfree(fc_mgr_db.wlanrx_work[i]);
++					fc_work_free(fc_mgr_db.wlanrx_work[i], sizeof(rtk_fc_smp_wlanRx_work_t) * MAX_FC_WLAN_RX_QUEUE_SIZE);
+ 					fc_mgr_db.wlanrx_work[i] = NULL;
+ 				}
+ 				kfree(fc_mgr_db.wlanrx_ipi[i]);
+@@ -2507,7 +2511,7 @@
+ 
+ 			if(fc_mgr_db.wlanrx_work[i] == NULL)
+ 			{
+-				fc_mgr_db.wlanrx_work[i] = kzalloc(sizeof(rtk_fc_smp_wlanRx_work_t) * MAX_FC_WLAN_RX_QUEUE_SIZE, GFP_ATOMIC);
++				fc_mgr_db.wlanrx_work[i] = fc_work_alloc(sizeof(rtk_fc_smp_wlanRx_work_t) * MAX_FC_WLAN_RX_QUEUE_SIZE);
+ 				if(fc_mgr_db.wlanrx_work[i] == NULL)
+ 				{
+ 					FCMGR_ERR("alloc wlanrx_work for cpu %d failed", i);
+--- a/drivers/net/ethernet/realtek/rtl86900/FleetConntrackDriver/src/rtk_fc_mgrTRx.c
++++ b/drivers/net/ethernet/realtek/rtl86900/FleetConntrackDriver/src/rtk_fc_mgrTRx.c
+@@ -15,6 +15,7 @@
+ #include <linux/cpu.h>
+ 
+ #include <rtk_fc_mgr.h>
++#include "fc_work_storage.h"
+ #include <rtk_fc_mgrTRx.h>
+ #include <rtk_fc_api.h>
+ #include <rtk_fc_helper_multicast.h>
+@@ -4047,7 +4048,7 @@
+ 			sizeof(rtk_fc_smp_nicTx_work_t),
+ 			offsetof(rtk_fc_smp_nicTx_work_t, smp_nicTx_info.skb),
+ 			&fc_mgr_db.nictx_sched_idx[i], &fc_mgr_db.nictx_free_idx[i]);
+-		kfree(fc_mgr_db.nictx_work[i]);
++		fc_work_free(fc_mgr_db.nictx_work[i], sizeof(rtk_fc_smp_nicTx_work_t) * MAX_FC_NIC_TX_QUEUE_SIZE);
+ 		kfree(fc_mgr_db.nictx_ipi[i]);
+ 		fc_mgr_db.nictx_work[i] = NULL;
+ 		fc_mgr_db.nictx_ipi[i] = NULL;
+@@ -4060,7 +4061,7 @@
+ 			sizeof(rtk_fc_smp_wlanRx_work_t),
+ 			offsetof(rtk_fc_smp_wlanRx_work_t, smp_wlanRx_info.skb),
+ 			&fc_mgr_db.wlanrx_sched_idx[i], &fc_mgr_db.wlanrx_free_idx[i]);
+-		kfree(fc_mgr_db.wlanrx_work[i]);
++		fc_work_free(fc_mgr_db.wlanrx_work[i], sizeof(rtk_fc_smp_wlanRx_work_t) * MAX_FC_WLAN_RX_QUEUE_SIZE);
+ 		kfree(fc_mgr_db.wlanrx_ipi[i]);
+ 		fc_mgr_db.wlanrx_work[i] = NULL;
+ 		fc_mgr_db.wlanrx_ipi[i] = NULL;

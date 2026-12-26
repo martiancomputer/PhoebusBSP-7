@@ -25,6 +25,12 @@ case "$KVER:$PROFILE_MEMORY:$RX_TRIAL" in
     *:*:off|*:1:2g|*:1:5g|*:1:both|7.4:0:both) ;;
     *) echo 'Invalid RX profile for kernel and profiling mode' >&2; exit 1 ;;
 esac
+# Keep the 1.71 networking baseline reproducible while measuring each trial.
+NET_TRIAL=${NET_TRIAL:-off}
+case "$KVER:$NET_TRIAL" in
+    *:off|7.4:memory|7.4:latency|7.4:range|7.4:all) ;;
+    *) echo 'Invalid NET_TRIAL or unsupported kernel version' >&2; exit 1 ;;
+esac
 NAND_LAYOUT=${NAND_LAYOUT:-single}
 case "$NAND_LAYOUT" in slot1|single) ;; *) echo 'NAND_LAYOUT must be slot1 or single' >&2; exit 1 ;; esac
 
@@ -190,6 +196,23 @@ for band in 5g 2g; do
         patch --batch --forward --fuzz=0 -d "$K" -p1 < "$BSP/patches/rtl9607c-rx-trial-$band.patch"
     fi
 done
+
+case "$NET_TRIAL" in
+    memory|all)
+        for name in rtl9607c-defer-tun-pfifo rtl9607c-exact-deflate rtl9607c-pptp-on-demand \
+                    rtl9607c-fc-pool-lifetime rtl9607c-fc-work-rings rtl9607c-fc-compact-tables \
+                    rtl8832br-rf-storage rtl8832br-packet-queues; do
+            patch --batch --forward --fuzz=0 -d "$K" -p1 < "$BSP/patches/$name.patch"
+        done ;;
+esac
+case "$NET_TRIAL" in
+    latency|all)
+        patch --batch --forward --fuzz=0 -d "$K" -p1 < "$BSP/patches/rtl8832br-amsdu-deadlines.patch" ;;
+esac
+case "$NET_TRIAL" in
+    range|all)
+        patch --batch --forward --fuzz=0 -d "$K" -p1 < "$BSP/patches/rtl8832br-amsdu-rates.patch" ;;
+esac
 
 # --- 5. rootfs (BEFORE the kernel: the initramfs is baked in during the kernel build) ---
 if [ -z "$SKIP_USERSPACE" ]; then

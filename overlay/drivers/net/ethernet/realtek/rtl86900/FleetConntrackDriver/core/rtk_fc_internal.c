@@ -1157,8 +1157,10 @@ void rtk_fc_rtnetlink_register_notifier(void)
 	addr.nl_groups  |= (1 << (RTNLGRP_IPV4_ROUTE- 1));
 #endif
 
-	rc = kernel_bind(fc_db.rtnl_socket, (struct sockaddr *) &addr, sizeof(addr));
+	rc = kernel_bind(fc_db.rtnl_socket, (struct sockaddr_unsized *)&addr, sizeof(addr));
 	if (rc) {
+		sock_release(fc_db.rtnl_socket);
+		fc_db.rtnl_socket = NULL;
 		WARNING("bind netlink socket fail");
 		return;
 	}
@@ -1178,6 +1180,7 @@ void rtk_fc_rtnetlink_unregister_notifier(void)
 #else
 		sk_release_kernel(fc_db.rtnl_socket->sk);
 #endif
+		fc_db.rtnl_socket = NULL;
 	}
 }
 
@@ -10316,12 +10319,12 @@ int _rtk_fc_flow_swField_set(uint32 flowIdx, uint32 flowHashIdx, struct nf_conn 
 
 	if(ct)
 	{
-		if( RTK_FC_HOOK_PS_CT_IS_DYING(ct) || !atomic_inc_not_zero(&ct->ct_general.use) )
+		if( RTK_FC_HOOK_PS_CT_IS_DYING(ct) || !refcount_inc_not_zero(&ct->ct_general.use) )
 		{
 			WARNING("flow %d ct is dying or refcount is 0", flowIdx);
 			fc_db.flowTbl[flowIdx].cachedCt = NULL;
 		}else{
-			// nf_conntrack_get is done by atomic_inc_not_zero
+			/* The successful try-get owns the cached reference. */
 			fc_db.flowTbl[flowIdx].cachedCt = ct;	
 		}
 	}else{
@@ -26815,7 +26818,7 @@ int _rtk_fc_ct_tcp_state_decision(uint32 flowTblIdx, rtk_fc_pktHdr_t *pPktHdr, r
 			}
 			if(rt_ip_dir < RT_IP_CT_DIR_MAX)
 			{
-				if(atomic_read(&rtct->ct_general->use) && (rt_tcp_state_old < RT_TCP_CONNTRACK_MAX)
+				if(refcount_read(&rtct->ct_general->use) && (rt_tcp_state_old < RT_TCP_CONNTRACK_MAX)
 					)
 				{
 					if(pPktHdr->tcph->rst){

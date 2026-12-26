@@ -1,0 +1,249 @@
+--- a/drivers/net/wireless/realtek/g6_wifi_driver/phl/hal_g6/phy/rf/halrf_pwr_table.h
++++ b/drivers/net/wireless/realtek/g6_wifi_driver/phl/hal_g6/phy/rf/halrf_pwr_table.h
+@@ -391,6 +391,16 @@
+ 	PW_LMT_TBL_BAND_MAX
+ };
+ 
++/* The RTL8832BR HAL advertises 5 GHz only. Keep the full layout for
++ * other radios and mixed-chip builds, including the distinct BRH. */
++#if !defined(CONFIG_RTL9607C) || !defined(CONFIG_RTL8832BR) || \
++    defined(CONFIG_RTL8852A) || defined(CONFIG_RTL8852B) || \
++    defined(CONFIG_RTL8852C) || defined(CONFIG_RTL8852D) || \
++    defined(CONFIG_RTL8832BRH) || defined(CONFIG_RTL8852BP) || \
++    defined(CONFIG_RTL8832CRVU) || defined(CONFIG_RTL8832BRVT)
++#define HALRF_6G_POWER_TABLES
++#endif
++
+ struct halrf_pwr_info {
+ 	/*Power by Rate and Power Limit Switch*/
+ 	u8 pwr_table_switch_efuse;
+@@ -409,8 +419,10 @@
+ 	s8 tx_pwr_limit_5g[PW_LMT_MAX_REGULATION_NUM][PW_LMT_MAX_BANDWIDTH_NUM]
+ 			[PW_LMT_MAX_RS_NUM][PW_LMT_MAX_BF_NUM][PW_LMT_MAX_CHANNEL_NUMBER_5G][MAX_HALRF_PATH];
+ 
++#ifdef HALRF_6G_POWER_TABLES
+ 	s8 tx_pwr_limit_6g[PW_LMT_MAX_6G_REGULATION_NUM][PW_LMT_MAX_BANDWIDTH_NUM]
+ 			[PW_LMT_MAX_RS_NUM][PW_LMT_MAX_BF_NUM][PW_LMT_MAX_CHANNEL_NUMBER_6G][MAX_HALRF_PATH];
++#endif /* HALRF_6G_POWER_TABLES */
+ 
+ 	s8 tx_pwr_limit_ru_2g[PW_LMT_MAX_REGULATION_NUM][PW_LMT_RU_BW_NULL]
+ 			[PW_LMT_MAX_RS_NUM][PW_LMT_MAX_CHANNEL_NUMBER_2G][MAX_HALRF_PATH];
+@@ -418,8 +430,10 @@
+ 	s8 tx_pwr_limit_ru_5g[PW_LMT_MAX_REGULATION_NUM][PW_LMT_RU_BW_NULL]
+ 			[PW_LMT_MAX_RS_NUM][PW_LMT_MAX_CHANNEL_NUMBER_5G][MAX_HALRF_PATH];
+ 
++#ifdef HALRF_6G_POWER_TABLES
+ 	s8 tx_pwr_limit_ru_6g[PW_LMT_MAX_6G_REGULATION_NUM][PW_LMT_RU_BW_NULL]
+ 			[PW_LMT_MAX_RS_NUM][PW_LMT_MAX_CHANNEL_NUMBER_6G][MAX_HALRF_PATH];
++#endif /* HALRF_6G_POWER_TABLES */
+ 
+ 	s8 tx_pwr_by_rate_mac[HW_PHY_MAX][TX_PWR_BY_RATE_NUM_MAC];
+ 
+--- a/drivers/net/wireless/realtek/g6_wifi_driver/phl/hal_g6/phy/rf/halrf_hw_cfg.c
++++ b/drivers/net/wireless/realtek/g6_wifi_driver/phl/hal_g6/phy/rf/halrf_hw_cfg.c
+@@ -1696,6 +1696,7 @@
+ 		}
+ 	}
+ 
++#ifdef HALRF_6G_POWER_TABLES
+ 	for (tx_num = 0; tx_num < MAX_HALRF_PATH; tx_num++) {
+ 		for (ch = 0; ch < PW_LMT_MAX_CHANNEL_NUMBER_6G; ch++) {
+ 			for (bf = 0; bf < PW_LMT_MAX_BF_NUM; bf++) {
+@@ -1708,6 +1709,7 @@
+ 			}
+ 		}
+ 	}
++#endif /* HALRF_6G_POWER_TABLES */
+ 
+ 	for (tx_num = 0; tx_num < MAX_HALRF_PATH; tx_num++) {
+ 		for (ch = 0; ch < PW_LMT_MAX_CHANNEL_NUMBER_2G; ch++) {
+@@ -1731,6 +1733,7 @@
+ 		}
+ 	}
+ 
++#ifdef HALRF_6G_POWER_TABLES
+ 	for (tx_num = 0; tx_num < MAX_HALRF_PATH; tx_num++) {
+ 		for (ch = 0; ch < PW_LMT_MAX_CHANNEL_NUMBER_6G; ch++) {
+ 			for (rate = 0; rate < PW_LMT_MAX_RS_NUM; rate++) {
+@@ -1741,6 +1744,7 @@
+ 			}
+ 		}
+ 	}
++#endif /* HALRF_6G_POWER_TABLES */
+ }
+ 
+ 
+--- a/drivers/net/wireless/realtek/g6_wifi_driver/phl/hal_g6/phy/rf/halrf_pwr_table.c
++++ b/drivers/net/wireless/realtek/g6_wifi_driver/phl/hal_g6/phy/rf/halrf_pwr_table.c
+@@ -461,6 +461,7 @@
+ 		}
+ 	}
+ 
++#ifdef HALRF_6G_POWER_TABLES
+ 	for (tx_num = 0; tx_num < MAX_HALRF_PATH; tx_num++) {
+ 		for (ch = 0; ch < PW_LMT_MAX_CHANNEL_NUMBER_6G; ch++) {
+ 			for (bf = 0; bf < PW_LMT_MAX_BF_NUM; bf++) {
+@@ -486,6 +487,7 @@
+ 			}
+ 		}
+ 	}
++#endif /* HALRF_6G_POWER_TABLES */
+ 
+ 	/*Power Limit RU*/
+ 	for (tx_num = 0; tx_num < MAX_HALRF_PATH; tx_num++) {
+@@ -540,6 +542,7 @@
+ 		}
+ 	}
+ 
++#ifdef HALRF_6G_POWER_TABLES
+ 	for (tx_num = 0; tx_num < MAX_HALRF_PATH; tx_num++) {
+ 		for (ch = 0; ch < PW_LMT_MAX_CHANNEL_NUMBER_6G; ch++) {
+ 			for (rate = 0; rate < PW_LMT_MAX_RS_NUM; rate++) {
+@@ -565,6 +568,7 @@
+ 			}
+ 		}
+ 	}
++#endif /* HALRF_6G_POWER_TABLES */
+ }
+ 
+ void halrf_force_regulation(struct rf_info *rf, bool enable,
+@@ -1150,11 +1154,13 @@
+ 		pwr->tx_pwr_limit_5g[regulation][bandwidth][rate][beamforming][ch][tx_num] = val;
+ 		RF_DBG(rf, DBG_RF_POWER, "pwr_limit(%d) = pwr->tx_pwr_limit_5g[%d][%d][%d][%d][%d][%d]\n",
+ 			val, regulation, bandwidth, rate, beamforming, ch, tx_num);
++#ifdef HALRF_6G_POWER_TABLES
+ 	} else if (band == PW_LMT_BAND_6G) {
+ 		ch = halrf_get_ch_idx_to_6g_limit_array(rf, chnl);
+ 		pwr->tx_pwr_limit_6g[regulation][bandwidth][rate][beamforming][ch][tx_num] = val;
+ 		RF_DBG(rf, DBG_RF_POWER, "pwr_limit(%d) = pwr->tx_pwr_limit_6g[%d][%d][%d][%d][%d][%d]\n",
+ 			val, regulation, bandwidth, rate, beamforming, ch, tx_num);
++#endif /* HALRF_6G_POWER_TABLES */
+ 	}
+ }
+ 
+@@ -1223,6 +1229,7 @@
+ 		}
+ 	}
+ 
++#ifdef HALRF_6G_POWER_TABLES
+ 	for (tx_num = 0; tx_num < MAX_HALRF_PATH; tx_num++) {
+ 		for (ch = 0; ch < PW_LMT_MAX_CHANNEL_NUMBER_6G; ch++) {
+ 			for (bf = 0; bf < PW_LMT_MAX_BF_NUM; bf++) {
+@@ -1248,6 +1255,7 @@
+ 			}
+ 		}
+ 	}
++#endif /* HALRF_6G_POWER_TABLES */
+ 
+ 	RF_DBG(rf, DBG_RF_INIT, "<======%s finish!!!\n", __func__);
+ 
+@@ -1276,11 +1284,13 @@
+ 		pwr->tx_pwr_limit_ru_5g[regulation][bandwidth][rate][ch][tx_num] = val;
+ 		RF_DBG(rf, DBG_RF_POWER, "pwr_limit_ru(%d) = pwr->tx_pwr_limit_ru_5g[%d][%d][%d][%d][%d]\n",
+ 			val, regulation, bandwidth, rate, ch, tx_num);
++#ifdef HALRF_6G_POWER_TABLES
+ 	} else if (band == PW_LMT_BAND_6G) {
+ 		ch = halrf_get_ch_idx_to_6g_limit_array(rf, chnl);
+ 		pwr->tx_pwr_limit_ru_6g[regulation][bandwidth][rate][ch][tx_num] = val;
+ 		RF_DBG(rf, DBG_RF_POWER, "pwr_limit_ru(%d) = pwr->tx_pwr_limit_ru_6g[%d][%d][%d][%d][%d]\n",
+ 			val, regulation, bandwidth, rate, ch, tx_num);
++#endif /* HALRF_6G_POWER_TABLES */
+ 	}
+ }
+ 
+@@ -1344,6 +1354,7 @@
+ 		}
+ 	}
+ 
++#ifdef HALRF_6G_POWER_TABLES
+ 	for (tx_num = 0; tx_num < MAX_HALRF_PATH; tx_num++) {
+ 		for (ch = 0; ch < PW_LMT_MAX_CHANNEL_NUMBER_6G; ch++) {
+ 			for (rate = 0; rate < PW_LMT_MAX_RS_NUM; rate++) {
+@@ -1369,6 +1380,7 @@
+ 			}
+ 		}
+ 	}
++#endif /* HALRF_6G_POWER_TABLES */
+ 
+ 	RF_DBG(rf, DBG_RF_INIT, "<======%s finish!!!\n", __func__);
+ 
+@@ -1565,6 +1577,7 @@
+ 		}
+ 	}
+ 
++#ifdef HALRF_6G_POWER_TABLES
+ 	if (ext_pwr_info->ext_pwr_lmt_ant_6g_unii_5_1[RF_PATH_A] > ext_pwr_info->ext_pwr_lmt_ant_6g_unii_5_1[RF_PATH_B]) {
+ 		pwr->ext_pwr_diff_lmt_6g_unii_5_1[RF_PATH_B] =
+ 			ext_pwr_info->ext_pwr_lmt_ant_6g_unii_5_1[RF_PATH_B] - ext_pwr_info->ext_pwr_lmt_ant_6g_unii_5_1[RF_PATH_A];
+@@ -1710,6 +1723,7 @@
+ 			}
+ 		}
+ 	}
++#endif /* HALRF_6G_POWER_TABLES */
+ 
+ 	RF_DBG(rf, DBG_RF_INIT, "<======%s finish!!!\n", __func__);
+ #endif
+@@ -1896,6 +1910,7 @@
+ 		}
+ 	}
+ 
++#ifdef HALRF_6G_POWER_TABLES
+ 	if (ext_pwr_info->ext_pwr_lmt_ant_6g_unii_5_1[RF_PATH_A] > ext_pwr_info->ext_pwr_lmt_ant_6g_unii_5_1[RF_PATH_B]) {
+ 		pwr->ext_pwr_diff_lmt_6g_unii_5_1[RF_PATH_B] =
+ 			ext_pwr_info->ext_pwr_lmt_ant_6g_unii_5_1[RF_PATH_B] - ext_pwr_info->ext_pwr_lmt_ant_6g_unii_5_1[RF_PATH_A];
+@@ -2039,6 +2054,7 @@
+ 			}
+ 		}
+ 	}
++#endif /* HALRF_6G_POWER_TABLES */
+ 
+ 	RF_DBG(rf, DBG_RF_INIT, "<======%s finish!!!\n", __func__);
+ #endif
+@@ -2175,6 +2191,7 @@
+ 		pwr_limit = pwr->tx_pwr_limit_5g[reg][bandwidth][limit_rate][beamforming][limit_ch][tx_num];
+ 		RF_DBG(rf, DBG_RF_POWER, "pwr_limit(%d) = pwr->tx_pwr_limit_5g[%d][%d][%d][%d][%d][%d]\n",
+ 			pwr_limit, reg, bandwidth, limit_rate, beamforming, limit_ch, tx_num);
++#ifdef HALRF_6G_POWER_TABLES
+ 	}  else if (band == BAND_ON_6G) {
+ 		limit_ch = halrf_get_ch_idx_to_6g_limit_array(rf, channel);
+ #ifdef SPF_PHL_RF_019_SAR
+@@ -2191,6 +2208,7 @@
+ 		pwr_limit = pwr->tx_pwr_limit_6g[reg][bandwidth][limit_rate][beamforming][limit_ch][tx_num];
+ 		RF_DBG(rf, DBG_RF_POWER, "pwr_limit(%d) = pwr->tx_pwr_limit_6g[%d][%d][%d][%d][%d][%d]\n",
+ 			pwr_limit, reg, bandwidth, limit_rate, beamforming, limit_ch, tx_num);
++#endif /* HALRF_6G_POWER_TABLES */
+ 	}
+ 
+ 	if (pwr_limit == 127 || pwr_limit == -128)
+@@ -2250,6 +2268,7 @@
+ 		pwr_limit_ru = pwr->tx_pwr_limit_ru_5g[reg][bandwidth][limit_rate][limit_ch][tx_num];
+ 		RF_DBG(rf, DBG_RF_POWER, "pwr_limit_ru(%d) = pwr->tx_pwr_limit_ru_5g[%d][%d][%d][%d][%d]\n",
+ 			pwr_limit_ru, reg, bandwidth, limit_rate, limit_ch, tx_num);
++#ifdef HALRF_6G_POWER_TABLES
+ 	} else if (band == BAND_ON_6G) {
+ 		limit_ch = halrf_get_ch_idx_to_6g_limit_array(rf, channel);
+ #ifdef SPF_PHL_RF_019_SAR
+@@ -2267,6 +2286,7 @@
+ 		pwr_limit_ru = pwr->tx_pwr_limit_ru_6g[reg][bandwidth][limit_rate][limit_ch][tx_num];
+ 		RF_DBG(rf, DBG_RF_POWER, "pwr_limit_ru(%d) = pwr->tx_pwr_limit_ru_6g[%d][%d][%d][%d][%d]\n",
+ 			pwr_limit_ru, reg, bandwidth, limit_rate, limit_ch, tx_num);
++#endif /* HALRF_6G_POWER_TABLES */
+ 	}
+ 
+ 	if (pwr_limit_ru == 127 || pwr_limit_ru == -128)
+@@ -2377,6 +2397,7 @@
+ 		pwr_limit = (s16)pwr->tx_pwr_limit_5g[reg][bandwidth][limit_rate][beamforming][limit_ch][tx_num];
+ 		RF_DBG(rf, DBG_RF_INIT, "pwr_limit(%d) = (s16)pwr->tx_pwr_limit_5g[%d][%d][%d][%d][%d][%d]\n",
+ 			pwr_limit, reg, bandwidth, limit_rate, beamforming, limit_ch, tx_num);
++#ifdef HALRF_6G_POWER_TABLES
+ 	} else if (band == BAND_ON_6G) {
+ 		reg = halrf_get_regulation_info(rf, BAND_ON_6G);
+ 		if (reg >= PW_LMT_MAX_6G_REGULATION_NUM)
+@@ -2386,6 +2407,7 @@
+ 		pwr_limit = (s16)pwr->tx_pwr_limit_6g[reg][bandwidth][limit_rate][beamforming][limit_ch][tx_num];
+ 		RF_DBG(rf, DBG_RF_INIT, "pwr_limit(%d) = (s16)pwr->tx_pwr_limit_6g[%d][%d][%d][%d][%d][%d]\n",
+ 			pwr_limit, reg, bandwidth, limit_rate, beamforming, limit_ch, tx_num);
++#endif /* HALRF_6G_POWER_TABLES */
+ 	}
+ 
+ 	if (pwr_by_rate > pwr_limit)

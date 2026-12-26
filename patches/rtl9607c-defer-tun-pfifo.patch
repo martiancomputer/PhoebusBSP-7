@@ -1,0 +1,109 @@
+--- a/include/net/sch_generic.h
++++ b/include/net/sch_generic.h
+@@ -632,6 +632,9 @@
+ extern struct Qdisc noop_qdisc;
+ extern struct Qdisc_ops noop_qdisc_ops;
+ extern struct Qdisc_ops pfifo_fast_ops;
++#if defined(CONFIG_RTL9607C) && defined(CONFIG_TUN)
++int pfifo_fast_prepare_tun_queue(struct net_device *dev, unsigned int index);
++#endif
+ extern const u8 sch_default_prio2band[TC_PRIO_MAX + 1];
+ extern struct Qdisc_ops mq_qdisc_ops;
+ extern struct Qdisc_ops noqueue_qdisc_ops;
+--- a/drivers/net/tun.c
++++ b/drivers/net/tun.c
+@@ -62,6 +62,7 @@
+ #include <net/net_namespace.h>
+ #include <net/netns/generic.h>
+ #include <net/rtnetlink.h>
++#include <net/sch_generic.h>
+ #include <net/sock.h>
+ #include <net/xdp.h>
+ #include <net/ip_tunnels.h>
+@@ -767,6 +768,16 @@
+ 	    tun->numqueues + tun->numdisabled == MAX_TAP_QUEUES)
+ 		goto out;
+ 
++#if defined(CONFIG_RTL9607C) && defined(CONFIG_TUN)
++	/* RTNL held. Do all fallible provisioning before publishing the
++	 * new file, including on reattach. Nothing changes on the data path.
++	 */
++	if (dev->reg_state == NETREG_REGISTERED && (tun->flags & IFF_MULTI_QUEUE)) {
++		err = pfifo_fast_prepare_tun_queue(dev, tun->numqueues);
++		if (err)
++			goto out;
++	}
++#endif
+ 	err = 0;
+ 
+ 	if (!tfile->detached &&
+--- a/net/sched/sch_generic.c
++++ b/net/sched/sch_generic.c
+@@ -27,6 +27,7 @@
+ #include <linux/bpf.h>
+ #include <trace/events/qdisc.h>
+ #include <net/sch_generic.h>
++#include <net/rtnetlink.h>
+ #include <net/pkt_sched.h>
+ #include <net/dst.h>
+ #include <net/hotdata.h>
+@@ -949,6 +950,26 @@
+ 	if (!qlen)
+ 		return -EINVAL;
+ 
++#if defined(CONFIG_RTL9607C) && defined(CONFIG_TUN)
++	/* mq allocates all 256 TUN children. Only defer default children
++	 * outside both the current TX set and the normal one-per-CPU set.
++	 * A size-zero ptr_ring has initialized locks and empty semantics.
++	 * Explicit qdiscs, physical interfaces and TAP are unchanged.
++	 */
++	{
++		struct net_device *dev = qdisc_dev(qdisc);
++		unsigned int slot = TC_H_MIN(qdisc->parent);
++
++		if (!qdisc->handle && !TC_H_MAJ(qdisc->parent) &&
++		    slot > num_possible_cpus() && slot > dev->real_num_tx_queues &&
++		    slot <= dev->num_tx_queues &&
++		    qdisc->dev_queue == netdev_get_tx_queue(dev, slot - 1) &&
++		    dev->type == ARPHRD_NONE && dev->rtnl_link_ops &&
++		    !strcmp(dev->rtnl_link_ops->kind, "tun"))
++			qlen = 0;
++	}
++#endif
++
+ 	for (prio = 0; prio < PFIFO_FAST_BANDS; prio++) {
+ 		struct skb_array *q = band2list(priv, prio);
+ 		int err;
+@@ -999,6 +1020,32 @@
+ 	return skb_array_resize_multiple_bh(bands, PFIFO_FAST_BANDS, new_len,
+ 					    GFP_KERNEL);
+ }
++
++#if defined(CONFIG_RTL9607C) && defined(CONFIG_TUN)
++int pfifo_fast_prepare_tun_queue(struct net_device *dev, unsigned int index)
++{
++	struct pfifo_fast_priv *priv;
++	struct netdev_queue *txq;
++	struct Qdisc *sch;
++
++	ASSERT_RTNL();
++	if (index >= dev->num_tx_queues)
++		return -EINVAL;
++	txq = netdev_get_tx_queue(dev, index);
++	sch = rtnl_dereference(txq->qdisc_sleeping);
++	if (!sch || sch->ops != &pfifo_fast_ops || !dev->tx_queue_len)
++		return 0;
++	priv = qdisc_priv(sch);
++	if (priv->q[0].ring.size)
++		return 0;
++
++	/* This helper allocates all bands before swapping any of them.
++	 * Retain the storage across detach. A normal tc length change
++	 * may also allocate dormant rings, preserving resize semantics.
++	 */
++	return pfifo_fast_change_tx_queue_len(sch, dev->tx_queue_len);
++}
++#endif
+ 
+ struct Qdisc_ops pfifo_fast_ops __read_mostly = {
+ 	.id		=	"pfifo_fast",

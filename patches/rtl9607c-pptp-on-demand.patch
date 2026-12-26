@@ -1,0 +1,86 @@
+--- a/drivers/net/ppp/pptp.c
++++ b/drivers/net/ppp/pptp.c
+@@ -7,6 +7,7 @@
+ 
+ #include <linux/string.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
+ #include <linux/kernel.h>
+ #include <linux/slab.h>
+ #include <linux/errno.h>
+@@ -44,6 +45,26 @@
+ static DECLARE_BITMAP(callid_bitmap, MAX_CALLID + 1);
+ static struct pppox_sock __rcu **callid_sock;
+ 
++/* Allocate once from process context. The GRE handler may run before
++ * the first socket. The table lives until protocol teardown.
++ */
++static DEFINE_MUTEX(callid_init_lock);
++
++static int pptp_prepare_table(void)
++{
++	struct pppox_sock __rcu **table;
++
++	mutex_lock(&callid_init_lock);
++	table = callid_sock;
++	if (!table) {
++		table = vzalloc(array_size(sizeof(*table), MAX_CALLID + 1));
++		if (table)
++			smp_store_release(&callid_sock, table);
++	}
++	mutex_unlock(&callid_init_lock);
++	return table ? 0 : -ENOMEM;
++}
++
+ static DEFINE_SPINLOCK(chan_lock);
+ 
+ static struct proto pptp_sk_proto __read_mostly;
+@@ -55,8 +76,12 @@
+ 	struct pppox_sock *sock;
+ 	struct pptp_opt *opt;
+ 
++	struct pppox_sock __rcu **table = smp_load_acquire(&callid_sock);
++
++	if (!table)
++		return NULL;
+ 	rcu_read_lock();
+-	sock = rcu_dereference(callid_sock[call_id]);
++	sock = rcu_dereference(table[call_id]);
+ 	if (sock) {
+ 		opt = &sock->proto.pptp;
+ 		if (opt->dst_addr.sin_addr.s_addr != s_addr)
+@@ -545,6 +570,9 @@
+ 	struct sock *sk;
+ 	struct pppox_sock *po;
+ 	struct pptp_opt *opt;
++
++	if (pptp_prepare_table())
++		return -ENOMEM;
+ 
+ 	sk = sk_alloc(net, PF_PPPOX, GFP_KERNEL, &pptp_sk_proto, kern);
+ 	if (!sk)
+@@ -649,14 +677,10 @@
+ 	int err = 0;
+ 	pr_info("PPTP driver version " PPTP_DRIVER_VERSION "\n");
+ 
+-	callid_sock = vzalloc(array_size(sizeof(void *), (MAX_CALLID + 1)));
+-	if (!callid_sock)
+-		return -ENOMEM;
+-
+ 	err = gre_add_protocol(&gre_pptp_protocol, GREPROTO_PPTP);
+ 	if (err) {
+ 		pr_err("PPTP: can't add gre protocol\n");
+-		goto out_mem_free;
++		return err;
+ 	}
+ 
+ 	err = proto_register(&pptp_sk_proto, 0);
+@@ -677,8 +701,6 @@
+ 	proto_unregister(&pptp_sk_proto);
+ out_gre_del_protocol:
+ 	gre_del_protocol(&gre_pptp_protocol, GREPROTO_PPTP);
+-out_mem_free:
+-	vfree(callid_sock);
+ 
+ 	return err;
+ }

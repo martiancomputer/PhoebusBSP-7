@@ -1,0 +1,159 @@
+--- a/drivers/net/ethernet/realtek/rtl86900/FleetConntrackDriver/include/rtk_fc_helper.h
++++ b/drivers/net/ethernet/realtek/rtl86900/FleetConntrackDriver/include/rtk_fc_helper.h
+@@ -1720,6 +1720,11 @@
+ unsigned int rtk_fc_mgr_proc_inode_id_get(struct proc_dir_entry *pProc_dir);
+ 
+ 
++#if defined(CONFIG_RTL9607C) && defined(CONFIG_FC_RTL9607C_SERIES) && defined(CONFIG_RTK_L34_XPON_PLATFORM)
++int fc_lut_storage_alloc(void);
++void fc_lut_storage_free(void);
++void fc_flow_storage_exit(void);
++#endif
+ int rtk_fc_timer_cache_init(void);
+ void rtk_fc_timer_cache_exit(void);
+ void *rtk_fc_mgr_timer_list_kmalloc(void);
+--- a/drivers/net/ethernet/realtek/rtl86900/FleetConntrackDriver/src/rtk_fc_mgr.c
++++ b/drivers/net/ethernet/realtek/rtl86900/FleetConntrackDriver/src/rtk_fc_mgr.c
+@@ -960,6 +960,13 @@
+ 	ret = rtk_fc_timer_cache_init();
+ 	if (ret)
+ 		return ret;
++#if defined(CONFIG_RTL9607C) && defined(CONFIG_FC_RTL9607C_SERIES) && defined(CONFIG_RTK_L34_XPON_PLATFORM)
++	ret = fc_lut_storage_alloc();
++	if (ret) {
++		rtk_fc_timer_cache_exit();
++		return ret;
++	}
++#endif
+ 
+ 	memset(&fc_mgr_db, 0, sizeof(fc_mgr_db));
+ 	//fc_mgr_db.debug_prk = 1;
+--- a/drivers/net/ethernet/realtek/rtl86900/FleetConntrackDriver/core/rtk_fc_internal.c
++++ b/drivers/net/ethernet/realtek/rtl86900/FleetConntrackDriver/core/rtk_fc_internal.c
+@@ -1689,10 +1689,85 @@
+ 	return lutHashIdx;
+ }
+ 
++#if defined(CONFIG_RTL9607C) && defined(CONFIG_FC_RTL9607C_SERIES) && defined(CONFIG_RTK_L34_XPON_PLATFORM)
++/* Pool ownership is separate from the free stack, which is permuted at
++ * runtime and may contain stale pointers in its inactive suffix.
++ */
++#define FC_LUT_PER_PAGE (PAGE_SIZE / sizeof(rtk_fc_lut_entry_t))
++#define FC_LUT_CHUNKS DIV_ROUND_UP(RTK_FC_LUTENTRY_POOL_SIZE, FC_LUT_PER_PAGE)
++static rtk_fc_lut_entry_t *fc_lut_chunks[FC_LUT_CHUNKS];
++
++void fc_lut_storage_free(void)
++{
++	unsigned int i;
++
++	for (i = 0; i < FC_LUT_CHUNKS; ++i) {
++		kfree(fc_lut_chunks[i]);
++		fc_lut_chunks[i] = NULL;
++	}
++}
++
++int fc_lut_storage_alloc(void)
++{
++	unsigned int i;
++
++	if (fc_lut_chunks[0])
++		return -EBUSY;
++	for (i = 0; i < FC_LUT_CHUNKS; ++i) {
++		fc_lut_chunks[i] = kzalloc(PAGE_SIZE, GFP_KERNEL);
++		if (!fc_lut_chunks[i]) {
++			fc_lut_storage_free();
++			return -ENOMEM;
++		}
++	}
++	return 0;
++}
++
++static void fc_lut_bind(void)
++{
++	unsigned int i;
++
++	for (i = 0; i < RTK_FC_LUTENTRY_POOL_SIZE; ++i) {
++		rtk_fc_lut_entry_t *entry =
++			&fc_lut_chunks[i / FC_LUT_PER_PAGE][i % FC_LUT_PER_PAGE];
++
++		INIT_LIST_HEAD(&entry->lutList);
++		fc_db.lutEntry_pool_ring[i] = entry;
++	}
++	fc_db.memUsage += FC_LUT_CHUNKS * PAGE_SIZE;
++}
++
++/* Terminal module unload only, never used by a live mode transition. */
++void fc_flow_storage_exit(void)
++{
++#define FC_RELEASE(ptr, count) do { \
++	if (ptr) { \
++		RTK_FC_HELPER_FC_KFREE(ptr, sizeof(*(ptr)) * (count)); \
++		(ptr) = NULL; \
++	} \
++} while (0)
++	FC_RELEASE(pTmp_tableFlowEntry, fc_db.flowSwTableSize - fc_db.flowHwTableSize);
++	FC_RELEASE(fc_db.swFlowList, SWFLOW_LIST_ENT_CNT);
++	FC_RELEASE(fc_db.swFlow_hashListHead, RTK_SW_FLOW_LIST_HEAD_COUNT);
++	FC_RELEASE(fc_db.flowHashCount, fc_db.flowHashBuckets);
++	FC_RELEASE(fc_db.flowHashHwCollisionCount, fc_db.flowHashBuckets);
++	FC_RELEASE(fc_db.fb_hwFlow_validBitsArray, fc_db.flowHwTableSize >> 5);
++	FC_RELEASE(fc_db.fb_hwFlow_tmpValidBitsArray, fc_db.flowHwTableSize >> 5);
++	FC_RELEASE(fc_db.fb_hwFlow_trfBitsArray, fc_db.flowHwTableSize >> 5);
++	FC_RELEASE(fc_db.flowTcamList, RTK_FC_TABLESIZE_FLOWTCAM);
++	/* TCAM is allocated only for the RTL9607C 4K mode (four ways). */
++	FC_RELEASE(fc_db.flowTcam_hashListHead, RTK_FC_TABLESIZE_FLOWSRAM / 4);
++#undef FC_RELEASE
++}
++#endif
++
+ /* Lut pre-allocation */
+ void _rtk_fc_lutEntry_pool_init(void)
+ {
+ 	int num = RTK_FC_LUTENTRY_POOL_SIZE;
++#if defined(CONFIG_RTL9607C) && defined(CONFIG_FC_RTL9607C_SERIES) && defined(CONFIG_RTK_L34_XPON_PLATFORM)
++	fc_lut_bind();
++#else
+ 	int i;
+ 
+ 
+@@ -1708,6 +1783,7 @@
+ 		INIT_LIST_HEAD(&fc_db.lutEntry_pool_ring[i]->lutList);
+ 	}
+ 
++#endif
+ 	fc_db.lutEntry_pool_max = num;
+ 	fc_db.lutEntry_pool_free = num;
+     DEBUG("%s: %d initialized\n", __FUNCTION__, num);
+@@ -1733,6 +1809,8 @@
+ 
+ void _rtk_fc_lutEntry_returnToPool(rtk_fc_lut_entry_t *pLutEntry)
+ {
++	if (WARN_ON_ONCE(fc_db.lutEntry_pool_free >= fc_db.lutEntry_pool_max))
++		return;
+ 	fc_db.lutEntry_pool_ring[fc_db.lutEntry_pool_free]=pLutEntry;
+ 	fc_db.lutEntry_pool_free++;
+ 
+--- a/drivers/net/ethernet/realtek/rtl86900/FleetConntrackDriver/core/rtk_fc_driver.c
++++ b/drivers/net/ethernet/realtek/rtl86900/FleetConntrackDriver/core/rtk_fc_driver.c
+@@ -17623,11 +17623,20 @@
+ 	/*unregister Wifi rx handler*/
+ 	// TODO:
+ 
+-	if(RTK_FC_API_MODULE->rtk_fc_api_exit)
++	if (RTK_FC_API_MODULE && RTK_FC_API_MODULE->rtk_fc_api_exit)
+ 		RTK_FC_API_MODULE->rtk_fc_api_exit();
+ 	/* LUT entries are released with call_rcu() by rtk_fc_internal.c.
+ 	 * synchronize_rcu() alone would not drain queued module callbacks. */
+ 	rcu_barrier();
++#if defined(CONFIG_RTL9607C) && defined(CONFIG_FC_RTL9607C_SERIES) && defined(CONFIG_RTK_L34_XPON_PLATFORM)
++	/* All callback users must have finished before releasing the owners. */
++	fc_flow_storage_exit();
++	fc_lut_storage_free();
++	if (RTK_FC_API_MODULE) {
++		RTK_FC_HELPER_FC_KFREE(RTK_FC_API_MODULE, sizeof(*RTK_FC_API_MODULE));
++		RTK_FC_API_MODULE = NULL;
++	}
++#endif
+ 
+ 	return;
+ }

@@ -11607,7 +11607,7 @@ int dump_flow_connection(struct seq_file *s, void *v)
 					{
 						rtct = &rt_ct;
 						RTK_FC_HOOK_CONVERTER_CT(pCT, rtct);
-						if(atomic_read(&rtct->ct_general->use))
+						if(refcount_read(&rtct->ct_general->use))
 						{
 							rt_ip_conntrack_dir_t ct_dir = RT_IP_CT_DIR_MAX;
 							rt_nf_5tuple_info_t rt_nf_tuple_info;
@@ -11664,7 +11664,7 @@ int dump_flow_connection(struct seq_file *s, void *v)
 					{
 						rtct = &rt_ct;
 						RTK_FC_HOOK_CONVERTER_CT(pCT, rtct);
-						if(atomic_read(&rtct->ct_general->use))
+						if(refcount_read(&rtct->ct_general->use))
 						{
 							rt_ip_conntrack_dir_t ct_dir = RT_IP_CT_DIR_MAX;
 							rt_nf_5tuple_info_t rt_nf_tuple_info;

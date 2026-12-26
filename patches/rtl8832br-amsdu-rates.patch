@@ -1,0 +1,74 @@
+--- a/drivers/net/wireless/realtek/g6_wifi_driver/core/rtw_ap.c
++++ b/drivers/net/wireless/realtek/g6_wifi_driver/core/rtw_ap.c
+@@ -1217,6 +1217,21 @@
+ 			}
+ 		}
+ #endif
++	/* Trial the existing half-size tier only on steady 5 GHz downloads.
++	 * Never change the PHY rate, stream count or per-peer maximum. */
++	if (!ret && WIFI_ROLE_IS_ON_5G(adapter) &&
++	    sta->traffic_mode == TRAFFIC_MODE_TX &&
++	    sta->smooth_traffic_mode == TRAFFIC_MODE_TX &&
++	    sta->txsc_amsdu_max >= 4 &&
++	    (sta->sta_stats.tx_tp_kbits >> 10) >= adapter->registrypriv.wifi_mib.amsdu_tp_thresh &&
++	    sta->sta_stats.tx_retry_recent_total_pkts >= TX_RETRY_RECENT_CNT &&
++	    sta->sta_stats.tx_retry_recent_retry_pkts <= TX_RETRY_RECENT_CNT / 20 &&
++	    ((tx_rate >= RTW_DATA_RATE_VHT_NSS1_MCS5 && tx_rate <= RTW_DATA_RATE_VHT_NSS1_MCS9) ||
++	     (tx_rate >= RTW_DATA_RATE_HE_NSS1_MCS5 && tx_rate <= RTW_DATA_RATE_HE_NSS1_MCS11) ||
++	     (tx_rate >= RTW_DATA_RATE_VHT_NSS2_MCS4 && tx_rate <= RTW_DATA_RATE_VHT_NSS2_MCS6) ||
++	     (tx_rate >= RTW_DATA_RATE_HE_NSS2_MCS4 && tx_rate <= RTW_DATA_RATE_HE_NSS2_MCS6)))
++		ret = 1;
++
+ 	return ret;
+ }
+ 
+@@ -1316,22 +1331,23 @@
+ 		sta_amsdu_num = 1;
+ 	else if (adapter->stapriv.asoc_list_cnt >= adapter->registrypriv.wifi_mib.wmm_edca_sta_thres && dvobj->traffic_stat.cur_tx_tp < adapter->registrypriv.wifi_mib.wmm_edca_amsdu_tp_th && tx_traffic_present)
+ 		sta_amsdu_num = 1;
+-	else if (cur_tp > throughput_th_high || sta_amsdu_num_by_rate(adapter, sta) == 2) {
+-		#if 0
+-		sta_amsdu_num = sta->txsc_amsdu_max;
+-		#else
+-		/* for AC STA, do not use max amsdu num when TP < High */
+-		if (cur_tp > throughput_th_high ||
+-			sta->phl_sta->asoc_cap.max_amsdu_len == 0 ||
+-			sta->hepriv.he_option == _TRUE)
+-			sta_amsdu_num = sta->txsc_amsdu_max;
+-		else
++	else {
++		/* Use one rate and capability snapshot for this decision. */
++		u8 tier = cur_tp > throughput_th_high ? 2 : sta_amsdu_num_by_rate(adapter, sta);
++
++		if (tier == 2) {
++			if (cur_tp > throughput_th_high ||
++			    sta->phl_sta->asoc_cap.max_amsdu_len == 0 ||
++			    sta->hepriv.he_option == _TRUE)
++				sta_amsdu_num = sta->txsc_amsdu_max;
++			else
++				sta_amsdu_num = sta->txsc_amsdu_max / 2;
++		} else if (cur_tp > throughput_th_medium || tier == 1) {
+ 			sta_amsdu_num = sta->txsc_amsdu_max / 2;
+-		#endif
+-	} else if (cur_tp > throughput_th_medium || sta_amsdu_num_by_rate(adapter, sta) == 1)
+-		sta_amsdu_num = sta->txsc_amsdu_max / 2;
+-	else
+-		sta_amsdu_num = 1;
++		} else {
++			sta_amsdu_num = 1;
++		}
++	}
+ 
+ 	/* set amsdu num mapping to amsdu size, AMSDU_BY_SIZE */
+ 	if (sta_amsdu_num <= AMSDU_0_MAX_NUM)
+--- a/drivers/net/wireless/realtek/g6_wifi_driver/core/rtw_wlan_util.c
++++ b/drivers/net/wireless/realtek/g6_wifi_driver/core/rtw_wlan_util.c
+@@ -302,7 +302,7 @@
+ 	if (psta->htpriv.ht_option)
+ 		nss = rtw_min(nss, rtw_ht_mcsset_to_nss(psta->htpriv.ht_cap.supp_mcs_set));
+ #endif /*CONFIG_80211N_HT*/
+-	RTW_INFO("%s: %d SS\n", __func__, nss);
++	RTW_DBG("%s: %d SS\n", __func__, nss);
+ 	return nss;
+ }
+ 

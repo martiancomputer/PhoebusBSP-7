@@ -1,0 +1,149 @@
+--- a/drivers/net/wireless/realtek/g6_wifi_driver/core/rtw_xmit_shortcut.c
++++ b/drivers/net/wireless/realtek/g6_wifi_driver/core/rtw_xmit_shortcut.c
+@@ -343,41 +343,26 @@
+ 	psta->txsc_amsdu_tid_timeout_sts[ac] = status;
+ }
+ 
+-static void txsc_amsdu_swq_set_timeout_time(struct dvobj_priv *dvobj,
+-                                            struct txsc_amsdu_swq *txq,
+-                                            struct rtw_phl_port_tsf tsf)
++/* Called with timeout_queue.lock. TSF is a wrapping microsecond counter.
++ * A later deadline must never displace an earlier wakeup. */
++static void txsc_amsdu_arm(struct dvobj_priv *dvobj, u32 now, u32 delay)
+ {
+ 	_adapter *adapter = dvobj_get_primary_adapter(dvobj);
+-	u8 set_timer = 0;
+-	u32 timeout = HW_TIMER_MIN;
+-
+-	/* avoid setting hw timer too often */
+-	if (tsf.tsf_l - dvobj->txsc_amsdu_timeout_set_time < HW_TIMER_DELAY)
++	u32 deadline;
++
++	if (delay < HW_TIMER_MIN)
++		delay = HW_TIMER_MIN;
++	deadline = now + delay;
++	if (dvobj->txsc_amsdu_timeout_time &&
++	    (s32)(dvobj->txsc_amsdu_timeout_time - deadline) <= HW_TIMER_TOL)
+ 		return;
+-
+-	/* calculate timeout */
+-	if (txq->timeout_time > tsf.tsf_l) { /* non-overflow */
+-		timeout = txq->timeout_time - tsf.tsf_l;
+-		if (timeout < HW_TIMER_MIN)
+-			timeout = HW_TIMER_MIN;
+-	}
+-
+-	if (dvobj->txsc_amsdu_timeout_time == 0) {
+-		set_timer = 1;
+-	} else {
+-		if ((txq->timeout_time + HW_TIMER_TOL - /* earlier timeout */
+-			dvobj->txsc_amsdu_timeout_time) > HW_TIMER_MAX)
+-			set_timer = 1;
+-	}
+-
+-	if (set_timer) {
+-		dvobj->txsc_amsdu_timeout_set_time = tsf.tsf_l;
+-		dvobj->txsc_amsdu_timeout_time = tsf.tsf_l + timeout;
++	/* Zero is reserved for the disarmed state. */
++	dvobj->txsc_amsdu_timeout_time = deadline ? deadline : 1;
++	dvobj->txsc_amsdu_timeout_set_time = now;
+ #ifdef CONFIG_RTL_WIFI_OFFLOAD
+-		if (!RTL_WFO_IS_OFLD(adapter->dvobj))
+-#endif
+-			rtw_core_set_gt3(adapter, 1, timeout);
+-	}
++	if (!RTL_WFO_IS_OFLD(adapter->dvobj))
++#endif
++		rtw_core_set_gt3(adapter, 1, delay);
+ }
+ 
+ static void txsc_amsdu_swq_decide_timeout(struct dvobj_priv *dvobj,
+@@ -418,17 +403,23 @@
+ 
+ 	txsc_amsdu_swq_decide_timeout(dvobj, txq);
+ 
+-	if (pstatus == RTW_PHL_STATUS_SUCCESS)
+-		txq->timeout_time = tsf.tsf_l + txq->psta->txsc_amsdu_timeout;
+-
+ 	_rtw_spinlock_bh(&queue->lock);
+ 	if (rtw_is_list_empty(&txq->timeout_list) == _TRUE) {
++		u32 delay = txq->psta->txsc_amsdu_timeout;
++
++		/* Start the deadline on first enqueue, not on subsequent packets. */
++		txq->timeout_time = tsf.tsf_l + delay;
+ 		rtw_list_insert_tail(&txq->timeout_list, get_list_head(queue));
+ 		queue->qlen++;
++		if (pstatus == RTW_PHL_STATUS_SUCCESS) {
++			txsc_amsdu_arm(dvobj, tsf.tsf_l, delay);
++		} else {
++			/* A missing timestamp must not strand this queue. */
++			dvobj->txsc_amsdu_timeout_time = 0;
++			txsc_amsdu_arm(dvobj, 0, HW_TIMER_MIN);
++		}
+ 	}
+ 	_rtw_spinunlock_bh(&queue->lock);
+-
+-	txsc_amsdu_swq_set_timeout_time(dvobj, txq, tsf);
+ }
+ 
+ static void txsc_amsdu_swq_del_timeout_list(struct dvobj_priv *dvobj,
+@@ -451,15 +442,18 @@
+ 	_queue *queue = &dvobj->txsc_amsdu_timeout_queue;
+ 	_list *phead, *plist;
+ 	int q_len = 0;
++	u32 next_delay = 0;
+ 	struct rtw_phl_port_tsf tsf = {0};
+ 	enum rtw_phl_status pstatus = RTW_PHL_STATUS_FAILURE;
+ 
+ 	if (rtw_is_adapter_up(adapter) == _FALSE)
+ 		return;
+ 
++	_rtw_spinlock_bh(&queue->lock);
+ 	dvobj->txsc_amsdu_timeout_time = 0;
+-
+-	if (!queue->qlen)
++	q_len = queue->qlen;
++	_rtw_spinunlock_bh(&queue->lock);
++	if (!q_len)
+ 		return;
+ 
+ 	pstatus = rtl_phl_cmd_get_cur_tsf(GET_HAL_INFO(dvobj),
+@@ -480,22 +474,25 @@
+ 			txq->psta->core_txsc_amsdu_timeout++;
+ #endif
+ 		q_len--;
++		/* The list is in arrival order. A 10 ms aggregate can precede
++		 * a 4 ms one. Visit every original entry once, without retaining
++		 * an iterator across the unlocked transmit callback. */
++		if (pstatus == RTW_PHL_STATUS_SUCCESS) {
++			s32 remaining = (s32)(txq->timeout_time - tsf.tsf_l);
++
++			if (remaining > HW_TIMER_TOL && remaining <= HW_TIMER_MAX) {
++				if (!next_delay || (u32)remaining < next_delay)
++					next_delay = (u32)remaining;
++				list_move_tail(plist, phead);
++				continue;
++			}
++		}
+ 		_rtw_spinunlock_bh(&queue->lock);
+-
+-		if (pstatus != RTW_PHL_STATUS_SUCCESS) { /* TODO */
+-			_rtw_spinlock_bh(&queue->lock);
+-			continue;
+-		}
+-
+-		/* time out */
+-		if (txq->timeout_time - (tsf.tsf_l + HW_TIMER_TOL) > HW_TIMER_MAX)
+-			txsc_amsdu_timeout_tx(txq->psta, txq->ac);
+-		else /* not timeout --> set next timer again */
+-			txsc_amsdu_swq_set_timeout_time(dvobj, txq, tsf);
+-
++		txsc_amsdu_timeout_tx(txq->psta, txq->ac);
+ 		_rtw_spinlock_bh(&queue->lock);
+ 	}
+-
++	if (next_delay && queue->qlen)
++		txsc_amsdu_arm(dvobj, tsf.tsf_l, next_delay);
+ 	_rtw_spinunlock_bh(&queue->lock);
+ }
+ 

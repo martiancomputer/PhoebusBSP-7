@@ -1,0 +1,125 @@
+--- a/drivers/net/ethernet/realtek/rtl86900/FleetConntrackDriver/core/rtk_fc_struct.h
++++ b/drivers/net/ethernet/realtek/rtl86900/FleetConntrackDriver/core/rtk_fc_struct.h
+@@ -2716,18 +2716,16 @@
+ 
+ typedef struct rtk_fc_shaping_buffInfo_s
+ {
+-	rtk_fc_shaping_destType_t txDest:1;		// 1:to wifi; 0:to nic
+-	uint32 smacHostPolIdx_vld		:1;
+-	uint32 dmacHostPolIdx_vld		:1;
+-	uint32 flowTblIdx_vld			:1;
+-#if defined(CONFIG_RTL8198X_SERIES)
+-	uint32 smacHostPolIdx			:7;		// max 90 entries (-1 represent invalid)
+-	uint32 dmacHostPolIdx			:7;		// max 90 entries (-1 represent invalid)
+-#else
+-	uint32 smacHostPolIdx			:7;		// 96 entries
+-	uint32 dmacHostPolIdx			:7;		// 96 entries
+-#endif
+-	uint32 flowTblIdx				:17;	// 9607: 32k(HW)+32k(SW) entries, 8277/8277B: 64k(HW)+64/256(HW overflow)+32k(SW) entris (-1 represent invalid)
++	/* Two native words. Keep the 17-bit index and all packet counters. */
++	uint32 smacHostPolIdx_vld:1;
++	uint32 dmacHostPolIdx_vld:1;
++	uint32 smacHostPolIdx:7;
++	uint32 dmacHostPolIdx:7;
++	uint32 pkt_cnt:16;
++	uint32 flowTblIdx:17;
++	uint32 flowTblIdx_vld:1;
++	rtk_fc_shaping_destType_t txDest:1;
++	uint32 rx_cpureason:8;
+ }rtk_fc_shaping_buffInfo_t;
+ 
+ typedef enum
+@@ -2750,15 +2748,17 @@
+ typedef struct rtk_fc_shaping_bucket_s
+ {
+ 	rtk_fc_shaping_buffInfo_t buffInfo;
+-	uint8   rx_cpureason;
+-	uint16 pkt_cnt;							// in order to support skb list
+ 	uint32 payLoadLen;
+ 	union{
+ 		rtk_fc_smp_nicTx_private_t nicTxPriv;
+ 		rtk_fc_smp_wifiTx_private_t wifiTxPriv;
+ 	};
+ 	atomic_t state;		// rtk_fc_smp_work_state_t
+-}__attribute__((packed))rtk_fc_shaping_bucket_t;
++} rtk_fc_shaping_bucket_t;
++
++_Static_assert(sizeof(rtk_fc_shaping_buffInfo_t) == 8, "shaper metadata size");
++_Static_assert(__builtin_offsetof(rtk_fc_shaping_bucket_t, state) % 4 == 0,
++	       "shaper state alignment");
+ 
+ typedef struct rtk_fc_sw_shaping_ctrl_s
+ {
+@@ -3894,7 +3894,10 @@
+ 	uint32 crc32;
+ 	uint16 crc16;									// CRC16 is necessary for overflow entry search
+ #endif	
+-	uint16 pppoe_sid; 								// for pppoe passthrough session ID comparision (path34.in_pppoe_sid_check is 1=> compare igr_netif.pppoe_sid, else compare flow.pppoe_sid)
++	/* A WLAN mask has 64 positions, including the NOT_FOUND sentinel.
++	 * Use the last six spare bits of the flags, then a full byte. */
++	uint32 igrWlanDevIdx:6;
++	uint8 egrWlanDevIdx;
+ 	___ALIGN___
+ 	/* === Special Protocol Handling === */
+ 	rtk_fc_flow_proto_ctrl_t protoCtrl;					// rtk_fc_flow_proto_ctrl_t
+@@ -3917,11 +3920,14 @@
+ 
+ 	int8 igrspa;
+ 	int8 egrdpa;
+-	rtk_fc_wlan_devidx_t	igrWlanDevIdx;
+-	rtk_fc_wlan_devidx_t	egrWlanDevIdx;
+-		
++	uint16 pppoe_sid;
++
+ 	//-------------------Above Block will be memset to 0 when delete---------------------------------------------//
+-} __attribute__((packed)) rtk_fc_tableFlow_t;
++} __attribute__((packed, aligned(4))) rtk_fc_tableFlow_t;
++
++_Static_assert(RTK_FC_WLANX_NOT_FOUND < 64, "WLAN index no longer fits");
++_Static_assert(__builtin_offsetof(rtk_fc_tableFlow_t, cachedCt) % 4 == 0,
++	       "flow pointer alignment");
+ 
+ typedef struct rtk_fc_flowTcam_linkList_s
+ {
+--- a/drivers/net/ethernet/realtek/rtl86900/FleetConntrackDriver/core/rtk_fc_internal.c
++++ b/drivers/net/ethernet/realtek/rtl86900/FleetConntrackDriver/core/rtk_fc_internal.c
+@@ -29814,7 +29814,7 @@
+ 		
+ 		rateUpdateLen = ifPayLoadLenMode?pOldestOne->payLoadLen:skblen;
+ 
+-		ret = rtk_fc_sw_shaper_rate_couting(shapingCtrlIdx, pOldestOne->pkt_cnt, rateUpdateLen, TRUE, ifPayLoadLenMode);
++		ret = rtk_fc_sw_shaper_rate_couting(shapingCtrlIdx, pOldestOne->buffInfo.pkt_cnt, rateUpdateLen, TRUE, ifPayLoadLenMode);
+ 
+ 		if(ret == RTK_FC_RET_OK) {
+ 			if(pOldestOne->buffInfo.txDest == SHAPING_DESTTYPE_WIFI) {
+@@ -29844,8 +29844,8 @@
+ 			shortcut:
+ 				ingress: SMAC host + DMAC host + flow (egress skb lenth here)
+ 			*/
+-			fwd_cntr.rx_cpureason = pOldestOne->rx_cpureason;
+-			fwd_cntr.pkt_cnt = pOldestOne->pkt_cnt;
++			fwd_cntr.rx_cpureason = pOldestOne->buffInfo.rx_cpureason;
++			fwd_cntr.pkt_cnt = pOldestOne->buffInfo.pkt_cnt;
+ 			fwd_cntr.skbLenIgr = skblen;
+ 			fwd_cntr.skbLenEgr = skblen;
+ 			fwd_cntr.payloadLen = pOldestOne->payLoadLen;
+@@ -30098,7 +30098,9 @@
+ 					pFirstOne->buffInfo.txDest = txDest;
+ 					memcpy(&pFirstOne->nicTxPriv, pTxPriv, sizeof(rtk_fc_smp_nicTx_private_t));
+ 				}
+-				pFirstOne->rx_cpureason = pPktHdr->reason;
++				pFirstOne->buffInfo.rx_cpureason = pPktHdr->reason;
++				pFirstOne->buffInfo.pkt_cnt = pPktHdr->skb_list_cnt + 1;
++				pFirstOne->payLoadLen = pPktHdr->payloadLen;
+ 				
+ 				freeidx += 1;
+ 				freeidx &= (RTK_FC_MAX_SHAPING_QUEUE_SIZE-1);
+@@ -30106,8 +30108,6 @@
+ 				
+ 				atomic_set(&fc_db.shapingCtrl[shapingCtrlIdx].free_idx, freeidx);
+ 				atomic_set(&pFirstOne->state, SMP_WORK_STATE_SCHED);
+-				pFirstOne->payLoadLen = pPktHdr->payloadLen;
+-				pFirstOne->pkt_cnt = (pPktHdr->skb_list_cnt+1);
+ 				fc_db.shapingCtrl[shapingCtrlIdx].enququcnt++;
+ 
+ 				if(unlikely(fc_db.controlFuc.gemFilter_conf_en))

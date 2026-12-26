@@ -1,0 +1,268 @@
+--- a/drivers/net/wireless/realtek/g6_wifi_driver/include/drv_types.h
++++ b/drivers/net/wireless/realtek/g6_wifi_driver/include/drv_types.h
+@@ -1501,17 +1501,11 @@
+ #define MAX_THER_TP_LEVEL 128
+ 
+ #ifdef CONFIG_VW_REFINE
+-#ifdef CONFIG_SWQ_SKB_ARRAY
+-struct skb_ptr {
+-	struct sk_buff *skb_array[VW_SWQ_SKB_NR];
+-	u16 wptr, rptr;
+-};
+-#endif /* CONFIG_SWQ_SKB_ARRAY */
+-
+ struct swq_priv {
+ #ifdef CONFIG_SWQ_SKB_ARRAY
+-	_lock lock;	/* TODO: Move to struct skb_ptr */
+-	struct skb_ptr swq_skb_array[MAX_SKB_XMIT_QUEUE];
++	/* The existing aggregate cap and all per-peer queues share one lock. */
++	_lock lock;
++	struct sk_buff_head swq_skb_array[MAX_SKB_XMIT_QUEUE];
+ 	#ifdef CONFIG_ETHER_PKT_AGG
+ 	u32 swq_skb_cnt[MAX_SKB_XMIT_QUEUE];
+ 	u32 swq_dup_skb_cnt;
+--- a/drivers/net/wireless/realtek/g6_wifi_driver/os_dep/linux/pci_intf.c
++++ b/drivers/net/wireless/realtek/g6_wifi_driver/os_dep/linux/pci_intf.c
+@@ -981,8 +981,7 @@
+ 	_rtw_spinlock_init(&swq->lock);
+ 	for (i = 0; i < MAX_SKB_XMIT_QUEUE; i++) {
+ 		swq->skb_que_ts[i] = 10000;
+-		swq->swq_skb_array[i].wptr = 0;
+-		swq->swq_skb_array[i].rptr = 0;
++		skb_queue_head_init(&swq->swq_skb_array[i]);
+ 	}
+ 
+ #ifdef CONFIG_ETHER_PKT_AGG
+@@ -1007,6 +1006,13 @@
+ 
+ 	dvobj->swqpriv = NULL;
+ 	if (swq) {
++#ifdef CONFIG_SWQ_SKB_ARRAY
++		u8 i;
++
++		/* The bus has already stopped TX and its timer callbacks. */
++		for (i = 0; i < MAX_SKB_XMIT_QUEUE; i++)
++			skb_queue_purge(&swq->swq_skb_array[i]);
++#endif
+ 		rtw_vmfree(swq, sizeof(struct swq_priv));
+ 	}
+ }
+--- a/drivers/net/wireless/realtek/g6_wifi_driver/os_dep/linux/usb_intf.c
++++ b/drivers/net/wireless/realtek/g6_wifi_driver/os_dep/linux/usb_intf.c
+@@ -689,8 +689,7 @@
+ 	_rtw_spinlock_init(&swq->lock);
+ 	for (i = 0; i < MAX_SKB_XMIT_QUEUE; i++) {
+ 		swq->skb_que_ts[i] = 10000;
+-		swq->swq_skb_array[i].wptr = 0;
+-		swq->swq_skb_array[i].rptr = 0;
++		skb_queue_head_init(&swq->swq_skb_array[i]);
+ 	}
+ 
+ #ifdef CONFIG_ETHER_PKT_AGG
+@@ -715,6 +714,13 @@
+ 
+ 	dvobj->swqpriv = NULL;
+ 	if (swq) {
++#ifdef CONFIG_SWQ_SKB_ARRAY
++		u8 i;
++
++		/* The bus has already stopped TX and its timer callbacks. */
++		for (i = 0; i < MAX_SKB_XMIT_QUEUE; i++)
++			skb_queue_purge(&swq->swq_skb_array[i]);
++#endif
+ 		rtw_vmfree(swq, sizeof(struct swq_priv));
+ 	}
+ }
+--- a/drivers/net/wireless/realtek/g6_wifi_driver/os_dep/linux/sdio_intf.c
++++ b/drivers/net/wireless/realtek/g6_wifi_driver/os_dep/linux/sdio_intf.c
+@@ -539,8 +539,7 @@
+ 	_rtw_spinlock_init(&swq->lock);
+ 	for (i = 0; i < MAX_SKB_XMIT_QUEUE; i++) {
+ 		swq->skb_que_ts[i] = 10000;
+-		swq->swq_skb_array[i].wptr = 0;
+-		swq->swq_skb_array[i].rptr = 0;
++		skb_queue_head_init(&swq->swq_skb_array[i]);
+ 	}
+ 
+ #ifdef CONFIG_ETHER_PKT_AGG
+@@ -565,6 +564,13 @@
+ 
+ 	dvobj->swqpriv = NULL;
+ 	if (swq) {
++#ifdef CONFIG_SWQ_SKB_ARRAY
++		u8 i;
++
++		/* The bus has already stopped TX and its timer callbacks. */
++		for (i = 0; i < MAX_SKB_XMIT_QUEUE; i++)
++			skb_queue_purge(&swq->swq_skb_array[i]);
++#endif
+ 		rtw_vmfree(swq, sizeof(struct swq_priv));
+ 	}
+ }
+--- a/drivers/net/wireless/realtek/g6_wifi_driver/os_dep/linux/xmit_linux.c
++++ b/drivers/net/wireless/realtek/g6_wifi_driver/os_dep/linux/xmit_linux.c
+@@ -571,11 +571,8 @@
+ #define RTW_DIFF(a,b) (((a) > (b)) ? (a-b) : (0))
+ 
+ #ifdef CONFIG_SWQ_SKB_ARRAY
+-#define RTL_CIRC_CNT(head,tail,size) ((head>=tail)?(head-tail):(size-tail+head))
+-
+ bool vw_skb_enq(_adapter *padapter, u8 idx, struct sk_buff *pskb)
+ {
+-	u16 wptr, rptr;
+ #ifdef CONFIG_SWQ_SKB_ARRAY_LIMIT
+ 	u32 enq_ptr, deq_ptr;
+ #endif
+@@ -606,14 +603,9 @@
+ 		}
+ 	}
+ #endif
+-	wptr = swq->swq_skb_array[idx].wptr;
+-	rptr = swq->swq_skb_array[idx].rptr;
+-
+-	wptr = (wptr + 1) % VW_SWQ_SKB_NR;
+-
+-	if (wptr == rptr) {
++	/* The original circular queue reserved one slot to distinguish full. */
++	if (skb_queue_len(&swq->swq_skb_array[idx]) >= VW_SWQ_SKB_NR - 1) {
+ 		_rtw_spinunlock_bh(&swq->lock);
+-		//printk_ratelimited(KERN_WARNING "TX DROP: skb ring full!(s:%d w:%d)\n", VW_SWQ_SKB_NR, wptr);
+ 		DBG_COUNTER(padapter->tx_logs.core_vw_swq_enq_fail_array);
+ 		return _FAIL;
+ 	}
+@@ -623,22 +615,21 @@
+ 		padapter->skb_array_enqueue_ptr = enq_ptr;
+ #endif
+ 
+-	swq->swq_skb_array[idx].skb_array[wptr] = pskb;
++	__skb_queue_tail(&swq->swq_skb_array[idx], pskb);
+ 
+ #ifdef CONFIG_ETHER_PKT_AGG
+ 	/* replenish skb begin */
+-	if (dup_skb_mode == 1 || dup_skb_mode == 2) {
++	if (padapter->swq_limit_threshold && (dup_skb_mode == 1 || dup_skb_mode == 2)) {
+ 		swq->swq_skb_cnt[idx]++;
+ 		enq_ptr = (enq_ptr + 1) % padapter->swq_limit_threshold;
+ 		if (enq_ptr != deq_ptr) {
+ 			asoc_sta_count = (padapter->stapriv.asoc_sta_count <= 1) ? 1 : (padapter->stapriv.asoc_sta_count - 1);
+ 			dup_skb_thr = (dup_skb_mode == 1) ? (48000 * 5 / asoc_sta_count) : padapter->registrypriv.wifi_mib.dup_skb_thr;
+-			if ((((wptr + 1) % VW_SWQ_SKB_NR) != rptr) && (swq->swq_skb_cnt[idx] >= dup_skb_thr)) {
++			if ((skb_queue_len(&swq->swq_skb_array[idx]) < VW_SWQ_SKB_NR - 1) && (swq->swq_skb_cnt[idx] >= dup_skb_thr)) {
+ 				struct sk_buff *newskb = rtw_skb_copy(pskb);
+ 				if (newskb) {
+ 					padapter->skb_array_enqueue_ptr = enq_ptr;
+-					wptr = (wptr + 1) % VW_SWQ_SKB_NR;
+-					swq->swq_skb_array[idx].skb_array[wptr] = newskb;
++					__skb_queue_tail(&swq->swq_skb_array[idx], newskb);
+ 					swq->swq_skb_cnt[idx] -= dup_skb_thr;
+ 					swq->swq_dup_skb_cnt++;
+ 				}
+@@ -648,14 +639,6 @@
+ 	/* replenish skb end */
+ #endif /* CONFIG_ETHER_PKT_AGG */
+ 
+-#ifdef CONFIG_MIPS
+-	barrier();
+-#else
+-	smp_wmb();
+-#endif
+-
+-	swq->swq_skb_array[idx].wptr = wptr;
+-
+ 	_rtw_spinunlock_bh(&swq->lock);
+ 	return _SUCCESS;
+ }
+@@ -665,23 +648,14 @@
+ 	struct dvobj_priv *dvobj = adapter_to_dvobj(padapter);
+ 	struct swq_priv *swq = dvobj_to_swq(dvobj);
+ 	struct sk_buff *pskb = NULL;
+-	u16 wptr, rptr;
+-
+-	wptr = swq->swq_skb_array[idx].wptr;
+-	rptr = swq->swq_skb_array[idx].rptr;
+-
+-	if (wptr == rptr)
+-		return NULL;
+-
+-	rptr = (rptr + 1) % VW_SWQ_SKB_NR;
+-
+-	pskb = swq->swq_skb_array[idx].skb_array[rptr];
+-	swq->swq_skb_array[idx].skb_array[rptr] = NULL;
+-	swq->swq_skb_array[idx].rptr = rptr;
++
++	_rtw_spinlock_bh(&swq->lock);
++	pskb = __skb_dequeue(&swq->swq_skb_array[idx]);
+ #ifdef CONFIG_SWQ_SKB_ARRAY_LIMIT
+-	if (padapter->swq_limit_threshold)
++	if (pskb && padapter->swq_limit_threshold)
+ 		padapter->skb_array_dequeue_ptr = (padapter->skb_array_dequeue_ptr + 1) % padapter->swq_limit_threshold;
+ #endif
++	_rtw_spinunlock_bh(&swq->lock);
+ 	return pskb;
+ }
+ 
+@@ -691,24 +665,18 @@
+ 	struct dvobj_priv *dvobj = adapter_to_dvobj(padapter);
+ 	struct swq_priv *swq = dvobj_to_swq(dvobj);
+ 	struct sk_buff *pskb = NULL;
+-	u16 wptr, rptr;
++
++	bool pause;
+ 
+ 	if (eth_agg == _PKT_TYPE_AGG_MULTI_PKT)
+ 		return _TRUE;
+ 
+-	wptr = swq->swq_skb_array[idx].wptr;
+-	rptr = swq->swq_skb_array[idx].rptr;
+-
+-	if (wptr == rptr)
+-		return _FALSE;
+-
+-	rptr = (rptr + 1) % VW_SWQ_SKB_NR;
+-
+-	pskb = swq->swq_skb_array[idx].skb_array[rptr];
+-	if (pskb && ((pskb->cb[_SKB_CB_ETH_AGG] != eth_agg) || ((pskb->len+deq_len) > txsc_amsdu_size)))
+-		return _TRUE;
+-
+-	return _FALSE;
++	_rtw_spinlock_bh(&swq->lock);
++	pskb = skb_peek(&swq->swq_skb_array[idx]);
++	pause = pskb && (pskb->cb[_SKB_CB_ETH_AGG] != eth_agg ||
++			 pskb->len + deq_len > txsc_amsdu_size);
++	_rtw_spinunlock_bh(&swq->lock);
++	return pause;
+ }
+ #endif
+ 
+@@ -717,8 +685,7 @@
+ 	struct dvobj_priv *dvobj = adapter_to_dvobj(padapter);
+ 	struct swq_priv *swq = dvobj_to_swq(dvobj);
+ 
+-	return RTL_CIRC_CNT(swq->swq_skb_array[idx].wptr,
+-		swq->swq_skb_array[idx].rptr, VW_SWQ_SKB_NR);
++	return skb_queue_len_lockless(&swq->swq_skb_array[idx]);
+ }
+ #else /* !CONFIG_SWQ_SKB_ARRAY */
+ bool vw_skb_enq(_adapter *padapter, u8 idx, struct sk_buff *pskb)
+@@ -847,7 +814,7 @@
+ 
+ 			if (ret == FAIL) {
+ 				swq->skb_que_ts[cur] = jiffies + msecs_to_jiffies(padapter->swq_timeout);
+-				goto xmit_drop_cnt;
++				goto out;
+ 			}
+ 
+ 			deq_cnt++;
+@@ -869,11 +836,8 @@
+ 		swq->skb_que_ts[cur] = jiffies + msecs_to_jiffies(padapter->swq_timeout);
+ 	}
+ 
+-	padapter->pre_pos = cur % MAX_SKB_XMIT_QUEUE;
+ out:
+-	return;
+-
+-xmit_drop_cnt:
++	/* Resume after the last peer serviced even on a time/budget exit. */
+ 	padapter->pre_pos = cur % MAX_SKB_XMIT_QUEUE;
+ }
+ 
