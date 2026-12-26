@@ -1,0 +1,17 @@
+--- a/drivers/net/wireless/realtek/rtl8192cd/core/core_hw.h
++++ b/drivers/net/wireless/realtek/rtl8192cd/core/core_hw.h
+@@ -251,5 +251,14 @@
+ 	struct tx_desc_info	tx_info5[NUM_TX_DESC_HQ*8]; /* for max. 8 interfaces, HIQ0 ~ HIQ7 */
+ #endif
++#if defined(CONFIG_RTL9607C) && defined(CONFIG_WLAN_HAL_8192FE) && \
++    !defined(CONFIG_WLAN_HAL_8814BE) && !defined(CONFIG_WLAN_HAL_8198F) && \
++    defined(CONFIG_PCI_HCI) && !defined(CONCURRENT_MODE)
++    /* get_txdesc_info uses one high-queue stride per tail queue.
++     * Preserve both CMD and the following beacon slot at their old offsets. */
++#define RTL8192CD_COMPACT_CMD_TAIL
++    struct tx_desc_info tx_info_cmd[2 * NUM_TX_DESC_HQ];
++#else
+     struct tx_desc_info tx_info_cmd[NONBE_TXDESC];  /* cmd queue */
++#endif
+ };
+ 

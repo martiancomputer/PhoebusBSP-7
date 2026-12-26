@@ -35,7 +35,7 @@ case "$WINDOW" in ''|*[!0-9]*) echo "Invalid TFTP_WINDOW_SIZE" >&2; exit 1 ;; es
     { echo "TFTP_WINDOW_SIZE must be 1..1024" >&2; exit 1; }
 MODE=${TFTP_MODE:-linux}
 case "$MODE" in
-    linux) LOAD_ADDR=0x83000000 ;;
+    linux) LOAD_ADDR=0x84000000 ;;
     chainload)
         LOAD_ADDR=${TFTP_LOAD_ADDR:-}
         case "$LOAD_ADDR" in
@@ -244,7 +244,7 @@ if [ "$MODE" = chainload ]; then
     echo 'Transfer only. Check the reported size and image CRC before any handoff.'
 else
     cat <<EOF
-setenv fl 'tftpboot $LOAD_ADDR uImage-initramfs && bootm $LOAD_ADDR'
+setenv fl 'tftpboot $LOAD_ADDR uImage-initramfs && iminfo $LOAD_ADDR && bootm $LOAD_ADDR'
 
 run fl
 EOF

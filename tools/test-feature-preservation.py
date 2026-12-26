@@ -39,6 +39,20 @@ with tempfile.TemporaryDirectory() as directory:
     config.write_text('CONFIG_CC_OPTIMIZE_FOR_SIZE=y\n')
     assert len(guard.check(root, config, opt, old)) == 2
     config.write_text(original)
+    (root/'etc').mkdir()
+    release = root/'etc/kernel-release'
+    release.write_text('7.4.0\n')
+    modules = dict(baseline, regular_files=['lib/modules/old/rtk_fc.ko'])
+    stale = root/'lib/modules/old/rtk_fc.ko'
+    stale.parent.mkdir(parents=True)
+    stale.touch()
+    assert guard.check(root, config, manifest, modules)
+    current = root/'lib/modules/7.4.0/rtk_fc.ko'
+    current.parent.mkdir()
+    current.touch()
+    assert not guard.check(root, config, manifest, modules)
+    release.write_text('../old')
+    assert guard.check(root, config, manifest, modules)
     program.chmod(0o644)
     assert any('required executable' in x for x in guard.check(root, config, manifest, baseline))
     program.unlink()

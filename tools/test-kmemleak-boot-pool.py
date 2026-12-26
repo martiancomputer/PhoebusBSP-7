@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess,tempfile,re
 
 b=Path(__file__).resolve().parents[1]
-source=b/'build/pristine/linux-7.4-rc5/mm/kmemleak.c'
+source=b/'build/pristine/linux-7.4/mm/kmemleak.c'
 def function(text,name):
     match=re.search(r'^static[^\n]*\b'+re.escape(name)+r'\([^;]*?\)\n\{',text,re.M)
     if not match:raise AssertionError('function not found: '+name)

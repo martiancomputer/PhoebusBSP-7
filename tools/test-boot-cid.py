@@ -6,7 +6,7 @@ import sys
 import tempfile
 
 bsp = Path(__file__).resolve().parents[1]
-kernel = Path(sys.argv[1]) if len(sys.argv) == 2 else bsp/'build/linux-7.4-rc5'
+kernel = Path(sys.argv[1]) if len(sys.argv) == 2 else bsp/'build/linux-7.4'
 switch = Path('drivers/net/ethernet/realtek/rtl86900/sdk/src/dal/rtl9607c/dal_rtl9607c_switch.c')
 source = (kernel/switch).read_text()
 assert source == (bsp/'overlay'/switch).read_text()

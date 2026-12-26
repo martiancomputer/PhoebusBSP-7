@@ -808,6 +808,15 @@ static unsigned char desc_buf_amsdu[NUM_WLAN_IFACE][DESC_DMA_PAGE_SIZE_HAL_FOR_A
 #endif //NEW_BUUFER_ALLOCATION
 
 #else //CONCURRENT_MODE
+#ifdef RTL8192CD_COMPACT_CMD_TAIL
+static_assert(TXDESC_HIGH_QUEUE_NUM == 5 && HIGH_QUEUE7 == 12);
+static_assert(CMD_QUEUE == 13 && BEACON_QUEUE == 14);
+static_assert(TX_CMDQ_TXBD_NUM <= NUM_TX_DESC_HQ);
+static_assert(TX_BCNQ_TXBD_NUM_V1 <= NUM_TX_DESC_HQ);
+static_assert(offsetof(struct rtl8192cd_tx_desc_info, tx_info_cmd) ==
+              sizeof(struct tx_desc_info) * (BE_TXDESC + 4 * NONBE_TXDESC +
+                                              8 * NUM_TX_DESC_HQ));
+#endif
 static struct rtl8192cd_hw hw_info;
 static struct priv_shared_info shared_info;
 static struct wlan_hdr_poll hdr_pool;

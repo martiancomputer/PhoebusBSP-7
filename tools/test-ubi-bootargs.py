@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Check compatibility against the real target kernel's UBI argument parser."""
 from pathlib import Path
+import os
 import subprocess,tempfile
 b=Path(__file__).resolve().parents[1]
-s=(b/'build/linux-7.4-rc5/drivers/mtd/ubi/build.c').read_text()
+s=(Path(os.environ.get('BSP_TEST_KERNEL', b/'build/linux-7.4'))/'drivers/mtd/ubi/build.c').read_text()
 struct=s[s.index('struct mtd_dev_param {'):s.index('/* Numbers of elements',s.index('struct mtd_dev_param {'))]
 parser=s[s.index('static int ubi_mtd_param_parse('):s.index('module_param_call(mtd,')]
 byteparser=s[s.index('static int bytes_str_to_int('):s.index('/**\n * ubi_mtd_param_parse')]

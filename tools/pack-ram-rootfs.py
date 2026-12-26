@@ -17,7 +17,7 @@ parser.add_argument('source', type=Path)
 parser.add_argument('output', type=Path)
 parser.add_argument('rescue', type=Path)
 parser.add_argument('--kernel-config', type=Path,
-                    help='effective kernel .config; defaults to the adjacent linux-7.4-rc5 build')
+                    help='effective kernel .config; defaults to the adjacent linux-7.4 build')
 args = parser.parse_args()
 src, out = args.source.resolve(), args.output.resolve()
 if src == out or out in src.parents or src in out.parents:
@@ -40,7 +40,7 @@ for module in module_tree.rglob('*.ko'):
         raise SystemExit('Module release mismatch: ' + module.name)
 # Preserve the last hardware-verified image's packaged feature surface.
 # Incremental/manual callers may select a different build explicitly.
-config = args.kernel_config or src.parent / 'linux-7.4-rc5/.config'
+config = args.kernel_config or src.parent / 'linux-7.4/.config'
 if not config.is_file():
     raise SystemExit('Missing effective kernel configuration; pass --kernel-config PATH after configuring the kernel')
 subprocess.run([sys.executable, str(Path(__file__).resolve().parent /
@@ -137,21 +137,24 @@ init = '''#!/rescue/busybox sh
 # Read-only compressed programs; all mutable state remains RAM-only.
 BB=/rescue/busybox
 rescue() {
+    trap - EXIT
     # Keep PID 1 alive if the interactive shell exits. The non-interactive
     # parent waits for its child, which can acquire the serial controlling tty.
     while :; do
-        $BB setsid -c $BB sh -l </dev/console >/dev/console 2>&1
+        PATH=/rescue:/bin:/sbin:/usr/bin:/usr/sbin $BB setsid -c $BB sh -i </dev/console >/dev/console 2>&1
+        $BB sleep 1
     done
 }
+# A failed exec is fatal to noninteractive ash. Arm recovery first.
+trap 'echo "init: stage-two handoff failed"; rescue' EXIT
 $BB mount -t devtmpfs devtmpfs /dev 2>/dev/null
 if ! $BB mount -t squashfs -o loop,ro,nodev /system.sqfs /system; then
     echo 'init: compressed program mount failed; static rescue shell'
     rescue
 fi
 echo 'init: RAM program filesystem mounted read-only'
+[ -x /bin/sh ] && [ -s /init-stage2 ] && [ -r /init-stage2 ] || exit 1
 exec /bin/sh /init-stage2
-echo 'init: stage-two exec failed; static rescue shell'
-rescue
 '''
 (out/'init').write_text(init)
 (out/'init').chmod(0o755)

@@ -4,6 +4,7 @@ The normal run covers the BSP overlay and shared SDK, IPv4/IPv6 registration,
 modern and legacy helper APIs, and refcounts through bridge/tunnel lifetimes.
 """
 from pathlib import Path
+import os
 import argparse,subprocess,tempfile
 bsp=Path(__file__).resolve().parents[1]
 p=argparse.ArgumentParser(description=__doc__)
@@ -175,7 +176,7 @@ for root in roots:
    subprocess.run([str(exe)],check=True)
   print('  source:',root.relative_to(bsp) if root.is_relative_to(bsp) else root.name,version)
 # Keep the upstream bridge guard and existing egress deferral gate intact.
-bridge=(bsp/'build/linux-7.4-rc5/net/bridge/br_netfilter_hooks.c').read_text() if (bsp/'build/linux-7.4-rc5/net/bridge/br_netfilter_hooks.c').exists() else ''
+bridge=(Path(os.environ.get('BSP_TEST_KERNEL', bsp/'build/linux-7.4'))/'net/bridge/br_netfilter_hooks.c').read_text() if (Path(os.environ.get('BSP_TEST_KERNEL', bsp/'build/linux-7.4'))/'net/bridge/br_netfilter_hooks.c').exists() else ''
 if bridge:assert 'WARN_ON_ONCE(refcount_read(&nfct->use) != 1)' in bridge
 driver=(bsp/'sdk/vendor/realtek-net/rtl86900/FleetConntrackDriver/core/rtk_fc_driver.c').read_text()
 gate=driver[driver.index('if(!RTSKB_FCIGRDATA(handle_rtskb)->doLearning)'):]

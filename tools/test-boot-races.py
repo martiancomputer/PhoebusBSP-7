@@ -3,7 +3,7 @@
 from pathlib import Path
 import subprocess, sys, tempfile
 root = Path(__file__).resolve().parents[1]
-k = Path(sys.argv[1]) if len(sys.argv)>1 else root/'build/linux-7.4-rc5'
+k = Path(sys.argv[1]) if len(sys.argv)>1 else root/'build/linux-7.4'
 sched = (k/'kernel/sched/core.c').read_text()
 nic = Path('drivers/net/ethernet/realtek/rtl86900/nicDriver/re8686_rtl9607c.c')
 driver = (k/nic).read_text()

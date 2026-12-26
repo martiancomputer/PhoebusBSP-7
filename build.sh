@@ -1,5 +1,5 @@
 #!/bin/sh
-# PhoebusBSP-7 — build a bootable mainline Linux 7.4-rc5 for RTL9607C/Cv2.
+# PhoebusBSP-7 — build a bootable mainline Linux 7.4 for RTL9607C/Cv2.
 #
 # Reconstructs the ported kernel tree from three ingredients:
 #   1. pristine upstream linux-${KVER} (downloaded)
@@ -14,16 +14,21 @@ set -e
 export PERSISTENT_CONFIG="${PERSISTENT_CONFIG:-1}"
 PROFILE_MEMORY=${PROFILE_MEMORY:-0}
 case "$PROFILE_MEMORY" in 0|1) ;; *) echo 'PROFILE_MEMORY must be 0 or 1' >&2; exit 1 ;; esac
-RX_TRIAL=${RX_TRIAL:-off}
-case "$PROFILE_MEMORY:$RX_TRIAL" in
-    *:off|1:2g|1:5g|1:both) ;;
-    *) echo 'RX_TRIAL must be off, or 2g, 5g or both with PROFILE_MEMORY=1' >&2; exit 1 ;;
+KVER="${KVER:-7.4}"
+# The deployed 1.70 board profile has 512 RX buffers on each radio.
+if [ "$KVER" = 7.4 ]; then
+    RX_TRIAL=${RX_TRIAL:-both}
+else
+    RX_TRIAL=${RX_TRIAL:-off}
+fi
+case "$KVER:$PROFILE_MEMORY:$RX_TRIAL" in
+    *:*:off|*:1:2g|*:1:5g|*:1:both|7.4:0:both) ;;
+    *) echo 'Invalid RX profile for kernel and profiling mode' >&2; exit 1 ;;
 esac
 NAND_LAYOUT=${NAND_LAYOUT:-single}
 case "$NAND_LAYOUT" in slot1|single) ;; *) echo 'NAND_LAYOUT must be slot1 or single' >&2; exit 1 ;; esac
 
 BSP=$(cd "$(dirname "$0")" && pwd)
-KVER="${KVER:-7.4-rc5}"
 KMAJ="${KVER%%.*}"                   # 7 -> cdn.kernel.org/pub/linux/kernel/v7.x
 SDK="$BSP/sdk"                       # Phoebus-SDK submodule
 WORK="$BSP/build"
@@ -32,7 +37,7 @@ PRISTINE="$WORK/pristine/linux-$KVER"
 CROSS_COMPILE="${CROSS_COMPILE:-mips-buildroot-linux-gnu-}"
 JOBS="${JOBS:-$(nproc)}"
 IMAGE_NAME="${IMAGE_NAME:-uImage}"
-BOOT_COMPRESSION="${BOOT_COMPRESSION:-lzma}"
+BOOT_COMPRESSION="${BOOT_COMPRESSION:-gz}"
 case "$BOOT_COMPRESSION" in
     lzma|gz) ;;
     *) echo 'BOOT_COMPRESSION must be lzma or gz' >&2; exit 1 ;;
@@ -100,6 +105,12 @@ test "$(make -s -C "$PRISTINE" kernelversion)" = "$EXPECTED_KVER" || {
 	echo "ERROR: pristine cache is not Linux $KVER: $PRISTINE" >&2
 	exit 1
 }
+if [ "$KVER" = 7.4 ] && [ -d "$PRISTINE/.git" ]; then
+    test "$(git -C "$PRISTINE" rev-parse HEAD)" = 87b69755cfd30f028f8f8822a7f1ea88036f7d88 || {
+        echo 'ERROR: Linux 7.4 cache does not match the reviewed release tag' >&2
+        exit 1
+    }
+fi
 if [ "$KVER" = 7.4-rc3 ]; then
     EXPECTED_COMMIT=aebb7274476403040d582c61478df8f4a7bf9cd3
     test "$(git -C "$PRISTINE" rev-parse HEAD)" = "$EXPECTED_COMMIT" || {
@@ -147,6 +158,10 @@ cp -a "$SDK/vendor/include/dt-bindings/soc/9607xc_irqs.h"        "$K/include/dt-
 # (overlay/ holds the exact ported sources — robust against the CRLF/fuzz that a
 #  unified-diff patch trips on; docs/port-vs-upstream-*.diff is the human changelog)
 cp -a "$BSP/overlay/." "$K/"
+if [ "$KVER" = 7.4 ]; then
+    patch --batch --forward --fuzz=0 -d "$K" -p1 < "$BSP/patches/linux-7.4-overlay-sync.patch"
+    export LOCALVERSION=""
+fi
 python3 "$BSP/tools/prepare-kbuild.py" "$K"
 test "$(make -s -C "$K" kernelversion)" = "$EXPECTED_KVER" || {
     echo 'ERROR: BSP integration changed the requested kernel release' >&2
@@ -166,6 +181,9 @@ patch --batch --forward --fuzz=0 -d "$K" -p1 < "$BSP/patches/rtl9607c-runtime-se
 patch --batch --forward --fuzz=0 -d "$K" -p1 < "$BSP/patches/rtl9607c-ubifs-zstd-on-demand.patch"
 patch --batch --forward --fuzz=0 -d "$K" -p1 < "$BSP/patches/rtl9607c-large-sheaves.patch"
 patch --batch --forward --fuzz=0 -d "$K" -p1 < "$BSP/patches/rtl9607c-compact-amsdu.patch"
+if [ "$KVER" = 7.4 ]; then
+    patch --batch --forward --fuzz=0 -d "$K" -p1 < "$BSP/patches/rtl9607c-compact-command.patch"
+fi
 # The combined trial keeps the 1.52 5 GHz pool when testing 2.4 GHz.
 for band in 5g 2g; do
     if [ "$RX_TRIAL" = "$band" ] || [ "$RX_TRIAL" = both ]; then
@@ -284,7 +302,7 @@ fi
 # (initramfs is baked in via CONFIG_INITRAMFS_SOURCE; for a separate squashfs+vm.img
 #  use the SDK image tools — see README)
 python3 "$BSP/tools/check-kernel-image.py" "$K/arch/mips/boot/uImage.$BOOT_COMPRESSION" \
-    --release "$KREL"
+    --release "$KREL" --system-map "$K/System.map"
 mkdir -p "$BSP/images"
 cp "$K/arch/mips/boot/uImage.$BOOT_COMPRESSION" "$BSP/images/$IMAGE_NAME.next"
 mv "$BSP/images/$IMAGE_NAME.next" "$BSP/images/$IMAGE_NAME"
@@ -305,6 +323,6 @@ echo
 echo "Build complete: $BSP/images/$IMAGE_NAME  (load 0x80001000)"
 echo "               (versioned test outputs preserve the current TFTP image)"
 echo "RAM-boot test on the board (no flash writes):"
-echo "  U-Boot> setenv bootargs console=ttyS0,115200 loglevel=8"
-echo "  U-Boot> loady 0x83000000    (send images/$IMAGE_NAME via ymodem)"
-echo "  U-Boot> bootm 0x83000000"
+echo '  U-Boot> setenv bootargs console=ttyS0,${baudrate} loglevel=8 rdinit=/init maintenance=1'
+echo '  U-Boot> loady 0x84000000 && iminfo 0x84000000 && bootm 0x84000000'
+echo "  Send images/$IMAGE_NAME via YMODEM. Maintenance leaves normal services stopped."

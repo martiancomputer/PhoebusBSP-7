@@ -47,8 +47,17 @@ def rooted_file(root, relative):
 
 def check(root, config, manifest, baseline):
     errors = []
+    # Historical staging trees included old kernel modules which the
+    # packer omits. Check each required artifact in the booting release.
+    release = None
     for name in baseline['regular_files']:
         try:
+            if name.startswith('lib/modules/'):
+                if release is None:
+                    release = rooted_file(root, 'etc/kernel-release').read_text().strip()
+                if not re.fullmatch(r'[0-9][a-zA-Z0-9._+-]*', release):
+                    raise ValueError('invalid module release')
+                name = 'lib/modules/' + release + '/' + name.split('/', 3)[3]
             rooted_file(root, name)
         except (OSError, ValueError):
             errors.append('baseline file missing or invalid: ' + name)

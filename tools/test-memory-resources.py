@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Exercise the target kernel's resource allocator for this board's RAM/MMIO map."""
 from pathlib import Path
+import os
 import subprocess,tempfile
-b=Path(__file__).resolve().parents[1];s=(b/'build/linux-7.4-rc5/kernel/resource.c').read_text()
+b=Path(__file__).resolve().parents[1];s=(Path(os.environ.get('BSP_TEST_KERNEL', b/'build/linux-7.4'))/'kernel/resource.c').read_text()
 a=s.index('static struct resource * __request_resource(');f=s[a:s.index('\nstatic int __release_resource',a)]
 with tempfile.TemporaryDirectory() as d:
  p=Path(d);src=p/'test.c';exe=p/'test'

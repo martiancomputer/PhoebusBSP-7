@@ -8,7 +8,22 @@ import struct
 import zlib
 
 
-def verify(path, release):
+def check_layout(path, system_map, load, entry):
+    # Match the unified static kernel volume and installed bootloader.
+    symbols = {}
+    for line in system_map.read_text().splitlines():
+        fields = line.split()
+        if len(fields) == 3 and fields[2] in ('_text', '_etext', '_end', 'kernel_entry'):
+            symbols[fields[2]] = int(fields[0], 16)
+    if len(symbols) != 4 or symbols['_text'] != load or symbols['kernel_entry'] != entry:
+        raise ValueError('kernel load or entry does not match linked addresses')
+    if not 0x80001000 == load <= entry < symbols['_etext'] <= symbols['_end'] <= 0x84000000:
+        raise ValueError('linked kernel overlaps the RAM transfer area')
+    if path.stat().st_size > 397 * 126976:
+        raise ValueError('image exceeds the unified kernel volume')
+
+
+def verify(path, release, system_map=None):
     with path.open('rb') as stream:
         header = stream.read(64)
         if len(header) != 64:
@@ -27,6 +42,8 @@ def verify(path, release):
             raise ValueError('invalid legacy payload length')
         if not 0x80000000 <= load < 0x82000000 or not 0x80000000 <= entry < 0x82000000:
             raise ValueError('unexpected load or entry address')
+        if system_map is not None:
+            check_layout(path, system_map, load, entry)
         crc = 0
         digest = hashlib.sha256(header)
         while chunk := stream.read(65536):
@@ -42,5 +59,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', type=Path)
     parser.add_argument('--release', required=True)
+    parser.add_argument('--system-map', type=Path)
     args = parser.parse_args()
-    print(json.dumps(verify(args.image, args.release), sort_keys=True, indent=2))
+    print(json.dumps(verify(args.image, args.release, args.system_map), sort_keys=True, indent=2))
