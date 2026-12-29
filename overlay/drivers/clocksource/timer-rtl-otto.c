@@ -3,6 +3,7 @@
 #define pr_fmt(fmt)	KBUILD_MODNAME ": " fmt
 
 #include <linux/clk.h>
+#include <linux/rtl9607c-flight.h>
 #include <linux/export.h>
 #include <linux/clockchips.h>
 #include <linux/cpu.h>
@@ -100,9 +101,28 @@ static irqreturn_t rttm_timer_interrupt(int irq, void *dev_id)
 	struct clock_event_device *clkevt = dev_id;
 	struct timer_of *to = to_timer_of(clkevt);
 
+#ifdef RTL_FLIGHT_ENABLED
+	struct rtl_tick_sample *tick = &rtl_ticks[raw_smp_processor_id()];
+	void (*handler)(struct clock_event_device *);
+#endif
+
 	rttm_ack_irq(to->of_base.base);
 	RTTM_DEBUG(to->of_base.base);
+#ifdef RTL_FLIGHT_ENABLED
+	handler = READ_ONCE(clkevt->event_handler);
+	WRITE_ONCE(tick->irq_jiffies, (u32)jiffies);
+	WRITE_ONCE(tick->enter, tick->enter + 1);
+	if (unlikely(!handler)) {
+		WRITE_ONCE(tick->null_handler, tick->null_handler + 1);
+		pr_emerg_once("rtl-diag event=null-handler cpu=%u irq=%d\n",
+			      raw_smp_processor_id(), irq);
+		return IRQ_HANDLED;
+	}
+	handler(clkevt);
+	WRITE_ONCE(tick->leave, tick->leave + 1);
+#else
 	clkevt->event_handler(clkevt);
+#endif
 
 	return IRQ_HANDLED;
 }
@@ -143,6 +163,15 @@ static int rttm_next_event(unsigned long delta, struct clock_event_device *clkev
 	rttm_disable_timer(to->of_base.base);
 	rttm_set_period(to->of_base.base, delta);
 	rttm_start_timer(to, RTTM_CTRL_COUNTER);
+#ifdef RTL_FLIGHT_ENABLED
+	{
+		struct rtl_tick_sample *tick = &rtl_ticks[raw_smp_processor_id()];
+
+		WRITE_ONCE(tick->delta, (u32)delta);
+		WRITE_ONCE(tick->armed_jiffies, (u32)jiffies);
+		WRITE_ONCE(tick->arm, tick->arm + 1);
+	}
+#endif
 
 	return 0;
 }

@@ -2407,6 +2407,8 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 		/* pstat->flags = 0; */
 		/* pstat->capability = 0; */
 	} else {
+		if (READ_ONCE(pstat->state) & WIFI_DELETE_STATE)
+			return _FAIL;
 #ifdef CONFIG_IOCTL_CFG80211
 		if (pstat->state & WIFI_ASOC_STATE) {
 			if (pstat->pcommit) {
@@ -2457,8 +2459,14 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 #endif /* CONFIG_IEEE80211W */
 	{
 		_rtw_spinlock_bh(&pstapriv->auth_list_lock);
-		if (rtw_is_list_empty(&pstat->auth_list)) {
-
+		if (pstat->state & WIFI_DELETE_STATE) {
+			_rtw_spinunlock_bh(&pstapriv->auth_list_lock);
+			return _FAIL;
+		}
+		/* Only a fresh authentication owns the short timer. */
+		if (rtw_is_list_empty(&pstat->asoc_list) &&
+		    rtw_is_list_empty(&pstat->auth_list)) {
+			pstat->state &= ~WIFI_FW_ASSOC_SUCCESS;
 			rtw_list_insert_tail(&pstat->auth_list, &pstapriv->auth_list);
 			pstapriv->auth_list_cnt++;
 		}
@@ -3394,12 +3402,16 @@ unsigned int OnAssocReq(_adapter *padapter, union recv_frame *precv_frame)
 		RTW_INFO(FUNC_ADPT_FMT" allocate new AID=%d\n", FUNC_ADPT_ARG(padapter), pstat->phl_sta->aid);
 	}
 
-	pstat->state &= (~WIFI_FW_ASSOC_STATE);
-	pstat->state |= WIFI_FW_ASSOC_SUCCESS;
-	/* RTW_INFO("==================%s, %d,  (%x), bpairwise_key_installed=%d, MAC:"MAC_FMT"\n"
-	, __func__, __LINE__, pstat->state, pstat->bpairwise_key_installed, MAC_ARG(pstat->phl_sta->mac_addr)); */
-
+	/* Pair with the timeout worker. The winner owns this station.
+	 * Never publish success after expiry has claimed teardown. */
 	_rtw_spinlock_bh(&pstapriv->auth_list_lock);
+	if (pstat->state & WIFI_DELETE_STATE) {
+		_rtw_spinunlock_bh(&pstapriv->auth_list_lock);
+		return _FAIL;
+	}
+	pstat->state &= ~WIFI_FW_ASSOC_STATE;
+	pstat->state |= WIFI_FW_ASSOC_SUCCESS;
+	pstat->expire_to = pstapriv->expire_to;
 	if (!rtw_is_list_empty(&pstat->auth_list)) {
 		rtw_list_delete(&pstat->auth_list);
 		pstapriv->auth_list_cnt--;

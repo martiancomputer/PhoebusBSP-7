@@ -64,3 +64,28 @@ with tempfile.TemporaryDirectory() as folder:
     update(root, base + 420)
     assert json.loads((watch / 'state.json').read_text())['offline']
     print('PASS morning window, tail completion, rotation, prior samples, duplicate suppression, gap, boot and offline transitions')
+
+with tempfile.TemporaryDirectory() as folder:
+    root = Path(folder)
+    watch = root/'watch'
+    k = root/'kernel.jsonl'
+    prefix = 'boot=' + original + ' record=2 offset=0 total=100 lost=0 6,2,1,-;rtl-diag event='
+    k.write_text(row(0, message=prefix+'boot marker_valid=1 marker=0000000d reserved=1 previous=0') +
+                 row(1, message=prefix+'online mhz=900 seq=24') +
+                 row(2, message=prefix+'miss missing=8 streak=1') +
+                 row(3, message=prefix+'recovered missing=0'))
+    update(root,base+4)
+    assert not list(watch.glob('event-*'))
+    assert json.loads((watch/'state.json').read_text())['rtl_online']['mhz']=='900'
+    with k.open('a') as f:
+        f.write(row(10, message=prefix+'stall missing=8 streak=2 seq=32') +
+                row(11, message=prefix+'progress seq=32 cpu=3 cs=24 arms=43 irq=42 done=41') +
+                row(12, message=prefix+'leader-late missing=1') +
+                row(13, message=prefix+'null-handler cpu=2') +
+                row(14, message=prefix+'retained reason=5 epc=feedbeef'))
+    update(root,base+16)
+    incident, = watch.glob('event-*/summary.json')
+    detail=json.loads(incident.read_text())
+    assert len(detail['causes'])==4 and detail['diagnostics'][1]['done']=='41'
+    assert detail['causes'][0]['missing']=='8' and 'feedbeef' not in incident.read_text()
+    print('PASS boot marker, transient miss, stalled VPE, progress, coordinator, handler and retained fault')

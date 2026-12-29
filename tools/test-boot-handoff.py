@@ -33,7 +33,7 @@ stub() {
     r=subprocess.run([qemu,str(bb),'sh','-c',stub+script],text=True,
                      capture_output=True,timeout=6)
     assert r.returncode==77 and r.stdout.count('simulated-logout')==2 and expected in r.stdout,(r.returncode,r.stdout,r.stderr)
-run(static,first.replace('if ! $BB mount -t squashfs','if ! false -t squashfs'),'mount failed')
+run(static,first.replace('! $BB mount -t squashfs','! false -t squashfs'),'mount failed')
 run(static,first.replace('/init-stage2','/nonexistent-stage-two'),'handoff failed')
 run(static,first[:first.index('[ -x /bin/sh ]')]+'exec /missing-interpreter','handoff failed')
 pre=second[:second.index('# --- essential virtual filesystems')]

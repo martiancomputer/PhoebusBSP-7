@@ -40,4 +40,4 @@ obj-$(CONFIG_RTL819X_WDT) += rtl8198d_wdt.o
 
 # Root-only live accounting; retained memblock is required by the adapter.
 obj-$(CONFIG_DEBUG_FS) += memory-diag.o
-obj-$(CONFIG_COMMON_CLK_RTK_APRO) += fault-context.o
+obj-$(CONFIG_COMMON_CLK_RTK_APRO) += fault-context.o flight.o

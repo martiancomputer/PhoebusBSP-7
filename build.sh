@@ -256,6 +256,15 @@ if [ "$NAND_LAYOUT" = single ]; then
 else
     "$K/scripts/config" --file "$K/.config" -d RTL9607C_SINGLE_UBI_LAYOUT
 fi
+map_system=0
+if [ "${MAP_SYSTEM:-0}" = 1 ]; then
+    [ "$NAND_LAYOUT" = single ] && [ "$BOOT_COMPRESSION" = gz ] || {
+        echo 'MAP_SYSTEM requires single-volume gzip firmware' >&2
+        exit 1
+    }
+    map_system=1
+    "$K/scripts/config" --file "$K/.config" -e MD -e BLK_DEV_DM -e MEMFD_CREATE
+fi
 if [ "${CPUFREQ_SCAFFOLD:-0}" = 1 ]; then
     (cd "$K" && scripts/kconfig/merge_config.sh -m .config "$BSP/configs/cpufreq.config")
 fi
@@ -304,7 +313,16 @@ fi
 FIRMWARE_RELEASE=${FIRMWARE_RELEASE:-$KVER}
 case "$FIRMWARE_RELEASE" in ''|*[!A-Za-z0-9._+-]*) echo 'Invalid firmware release label' >&2; exit 1 ;; esac
 printf '%s\n' "$FIRMWARE_RELEASE" > "$WORK/rootfs-tree/usr/share/firmware-release"
-python3 "$BSP/tools/pack-ram-rootfs.py" "$WORK/rootfs-tree" "$WORK/ram-rootfs" "$WORK/rescue/busybox-static"
+set -- "$WORK/rootfs-tree" "$WORK/ram-rootfs" "$WORK/rescue/busybox-static" --kernel-config "$K/.config"
+if [ "$map_system" = 1 ]; then
+    # This toolchain predates LOOP_CONFIGURE. Use the target kernel's ABI.
+    mkdir -p "$WORK/map-uapi/linux"
+    cp "$K/include/uapi/linux/loop.h" "$WORK/map-uapi/linux/"
+    "${CROSS_COMPILE}gcc" -Wall -Wextra -Werror -Os -static -s -I"$WORK/map-uapi" \
+        -Wl,--gc-sections -fstack-protector-strong "$BSP/tools/system-map.c" -o "$WORK/rescue/system-map"
+    set -- "$@" --system-map "$WORK/rescue/system-map"
+fi
+python3 "$BSP/tools/pack-ram-rootfs.py" "$@"
 sed -i 's|^CONFIG_INITRAMFS_SOURCE=.*|CONFIG_INITRAMFS_SOURCE="../ram-rootfs ../../sdk/rootfs/initramfs-devnodes.txt"|' "$K/.config"
 if [ "$BOOT_COMPRESSION" = gz ]; then
     # The programs are already compressed in SquashFS. Let the outer gzip
@@ -319,6 +337,11 @@ rm -f "$K/usr/initramfs_data.cpio" "$K/usr/initramfs_data.cpio.lz4" \
 make -C "$K" -j"$JOBS" "uImage.$BOOT_COMPRESSION"
 
 # --- 7. package ---
+if [ "$map_system" = 1 ]; then
+    src="$K/arch/mips/boot/uImage.gz"
+    python3 "$BSP/tools/map-system.py" "$src" "$WORK/ram-rootfs/system.sqfs" "$src.mapped"
+    mv "$src.mapped" "$src"
+fi
 if [ "$PROFILE_MEMORY" = 1 ]; then
     python3 "$BSP/tools/check-memory-profile.py" "$K/arch/mips/boot/uImage.$BOOT_COMPRESSION"
 fi

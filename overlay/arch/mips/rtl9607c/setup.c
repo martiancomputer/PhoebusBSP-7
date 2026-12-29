@@ -12,6 +12,7 @@
 #include <asm/bootinfo.h>
 #include <linux/delay.h>
 #include <linux/memblock.h>
+#include <linux/rtl9607c-flight.h>
 #include <asm/prom.h>
 #include <asm/time.h>
 #include <asm/reboot.h>
@@ -201,6 +202,9 @@ void __init plat_mem_setup(void)
 #undef SZ_LOWMEM
 	}
 #endif	
+	/* Capture before any watchdog enable writes the software marker. */
+	rtl_flight_early(mips_gcr_base ? readl((void __iomem *)STICK_REGISTER) : 0,
+			 !!mips_gcr_base);
 #if	defined(CONFIG_RTL8686_SWITCH)
 	do {
 		extern void rtk_core_init(void);

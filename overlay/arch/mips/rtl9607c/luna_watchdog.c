@@ -14,6 +14,7 @@
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/kthread.h>
+#include <linux/rtl9607c-flight.h>
 #include <linux/sched.h>
 #include <linux/init.h>
 #include <linux/fs.h>
@@ -77,16 +78,23 @@ static void inline touch_wtd_count(void)
 
 	set_bit(cpu, wtd_count);
 	put_cpu();
+	rtl_flight_beat(cpu, 0, READ_ONCE(kick_wdg_time));
 }
 
-static int luna_watchdog_thread (void *data)
+static int luna_watchdog_thread(void *data)
 {
-	while(!kthread_should_stop()) {
+	bool first = true;
 
-		//gettimeofday(&start,NULL);
-		/* No need to wake up earlier */
-		/* Periodic maintenance is idle, not blocked I/O load. */
-		schedule_timeout_idle(kick_wdg_time * HZ);
+	while (!kthread_should_stop()) {
+		unsigned long period = READ_ONCE(kick_wdg_time) * HZ;
+
+		/* Let peers publish halfway through the first coordinator window.
+		 * Subsequent wakes keep the configured period. Simultaneous wakes
+		 * previously caused healthy peers to miss the bitmap check. */
+		schedule_timeout_idle(first ? max(1UL, period / 2) : period);
+		first = false;
+		if (kthread_should_stop())
+			break;
 
 		if(watchdog_flag)
 			touch_wtd_count();
@@ -134,6 +142,7 @@ static void CHECK_CPUS_AND_KICK(void)
 {
 	int cpu;
 	int debug = 0;
+	u32 missing = 0;
 
 	if (_debug_rtk_wdt_ & debug_mask)	debug = 1;
 
@@ -143,14 +152,19 @@ static void CHECK_CPUS_AND_KICK(void)
 
 		if(!test_bit(cpu, wtd_count)) {
 			if(debug)	printk("luna_watchdog: luna_watchdog/%d not respond!\n", cpu);
-			return;
+			missing |= BIT(cpu);
 		}
+	}
+	if (missing) {
+		rtl_flight_beat(0, missing, READ_ONCE(kick_wdg_time));
+		return;
 	}
 
 	for_each_online_cpu(cpu)
 		clear_bit(cpu, wtd_count);
 
 	RTK_WDG_KICK();
+	rtl_flight_beat(0, 0, READ_ONCE(kick_wdg_time));
 
 	if(debug)	printk("CPU%d kick watchdog!\n", smp_processor_id());
 }

@@ -16,6 +16,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('source', type=Path)
 parser.add_argument('output', type=Path)
 parser.add_argument('rescue', type=Path)
+parser.add_argument('--system-map', type=Path, help='static read-only system mapper')
 parser.add_argument('--kernel-config', type=Path,
                     help='effective kernel .config; defaults to the adjacent linux-7.4 build')
 args = parser.parse_args()
@@ -130,6 +131,13 @@ for entry in src.iterdir():
 (out/'rescue').mkdir()
 shutil.copy2(args.rescue,out/'rescue/busybox')
 (out/'rescue/busybox').chmod(0o755)
+if args.system_map:
+    for option in ('BLK_DEV_DM', 'MTD_UBI_BLOCK', 'MEMFD_CREATE', 'BLK_DEV_LOOP',
+                   'RTL9607C_SINGLE_UBI_LAYOUT'):
+        if f'CONFIG_{option}=y' not in config.read_text().splitlines():
+            raise SystemExit(f'System mapper requires built-in {option}')
+    shutil.copyfile(args.system_map, out/'rescue/system-map')
+    (out/'rescue/system-map').chmod(0o700)
 subprocess.run(['mksquashfs',str(programs),str(out/'system.sqfs'),'-noappend',
                 '-comp','xz','-b','131072','-all-root','-no-xattrs',
                 '-processors','2','-no-progress'],check=True)
@@ -148,18 +156,21 @@ rescue() {
 # A failed exec is fatal to noninteractive ash. Arm recovery first.
 trap 'echo "init: stage-two handoff failed"; rescue' EXIT
 $BB mount -t devtmpfs devtmpfs /dev 2>/dev/null
-if ! $BB mount -t squashfs -o loop,ro,nodev /system.sqfs /system; then
+if [ -x /rescue/system-map ] && /rescue/system-map boot; then
+    echo 'init: firmware program filesystem mounted read-only'
+elif ! $BB mount -t squashfs -o loop,ro,nodev /system.sqfs /system; then
     echo 'init: compressed program mount failed; static rescue shell'
     rescue
+else
+    echo 'init: RAM program filesystem mounted read-only'
 fi
-echo 'init: RAM program filesystem mounted read-only'
 [ -x /bin/sh ] && [ -s /init-stage2 ] && [ -r /init-stage2 ] || exit 1
 exec /bin/sh /init-stage2
 '''
 (out/'init').write_text(init)
 (out/'init').chmod(0o755)
 logical=sum(p.stat().st_size for p in programs.rglob('*') if p.is_file() and not p.is_symlink())
-packed=(out/'system.sqfs').stat().st_size+(out/'rescue/busybox').stat().st_size
+packed=(out/'system.sqfs').stat().st_size+sum(p.stat().st_size for p in (out/'rescue').iterdir())
 early_firmware=sum(p.stat().st_size for p in (out/'lib/firmware').rglob('*') if p.is_file() and not p.is_symlink())
 record={'program_bytes_uncompressed':logical,'early_firmware_bytes':early_firmware,'program_bytes_compressed_and_rescue':packed,
         'storage_reduction_bytes':logical-packed,

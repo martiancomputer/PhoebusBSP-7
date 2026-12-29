@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Record volatile state before the MIPS register and stack dump. */
 #include <linux/init.h>
+#include <linux/rtl9607c-flight.h>
 #include <linux/interrupt.h>
 #include <linux/kdebug.h>
 #include <linux/notifier.h>
@@ -19,6 +20,7 @@ static int rtl_fault_context(struct notifier_block *nb, unsigned long reason,
 	if (reason != DIE_OOPS || !args || !args->regs)
 		return NOTIFY_DONE;
 
+	rtl_flight_fault(args->regs->cp0_epc, args->regs->regs[31]);
 	/* Read the platform decoder directly. CCF locks may already be held. */
 	pr_emerg("rtl-fault cpu=%u pid=%d hardirq=%d softirq=%d preempt=%x mhz=%u count=%08x epc=%08lx ra=%08lx\n",
 		 raw_smp_processor_id(), current->pid, !!in_hardirq(),

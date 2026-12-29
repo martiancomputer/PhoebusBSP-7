@@ -110,6 +110,18 @@ def unpack(channel, row):
         if tag == 'irq' and not re.match(r'\s*(ERR|IPI|LOC|[0-9]+):', body):
             return '', {}
         return tag, {'sample': body.strip()[:228]}
+    # Only the independent kernel stream can declare an RTL event. Ignore
+    # syslog copies and keep addresses out of the searchable timeline.
+    if channel in ('kernel', 'netconsole'):
+        diag = re.search(r'(?:^|;)rtl-diag event=([a-z-]+)\b(.*)', msg)
+        if diag:
+            kind, fields = diag.groups()
+            allowed = {'seq','reason','cpu','ms','mhz','missing','streak','beat_ms',
+                       'beats','cs','arms','irq','done','delta','irq_j','arm_j',
+                       'null','marker_valid','marker','reserved','previous','exception'}
+            values = {k: v for k,v in re.findall(r'\b(\w+)=([0-9a-f]{1,10})\b',fields)
+                      if k in allowed}
+            return 'rtl-diag', dict(kind=kind, **values)
     if channel in ('kernel', 'netconsole', 'syslog'):
         for kind, expr in FAULTS:
             if expr.search(msg):
@@ -186,6 +198,16 @@ def update(root, now):
                     trigger = 'boot ID changed'
                 state['prior_boot'] = state.get('boot')
                 state['boot'] = data['id']
+                state.pop('rtl_boot', None)
+                state.pop('rtl_online', None)
+            elif tag == 'rtl-diag':
+                kind = data['kind']
+                if kind in ('boot', 'online'):
+                    state['rtl_' + kind] = dict(data, observed=stamp(t))
+                if kind in ('stall','leader-late','null-handler','retained'):
+                    trigger = 'watchdog ' + kind
+                elif kind == 'previous' and data.get('reason') in ('5','6'):
+                    trigger = 'retained CPU fault'
             elif tag == 'fault':
                 trigger = data['kind']
             elif tag == 'collector_link':
@@ -222,6 +244,10 @@ def update(root, now):
                 for field in ('clock', 'health', 'temp'):
                     if state.get(field, {}).get('observed', '') < stamp(t):
                         state.pop(field, None)
+            if pending and tag=='rtl-diag':
+                history = pending.setdefault('diagnostics', [])
+                if len(history) < 96:
+                    history.append(record)
             if not morning and tag in ('irq','vm','ctstat','pressure','slab','softnet'):
                 continue
             file = watch/(local.strftime('%Y-%m-%d')+('.morning' if morning else '.day')+'.jsonl')
